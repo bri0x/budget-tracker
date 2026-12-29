@@ -3,12 +3,26 @@
 
 import {
   toCents, fromCents, normalizeText, isValidISODate, isValidMonth,
-  parseAmountToCents, parseRecurringFlag, toCSVField
-} from "./lib.js";
+  parseAmountToCents, parseRecurringFlag, toCSVField, toCSVNumberField,
+  safePersonColor, isValidPersonColor
+} from "./lib.js?v=2.0.1";
 
 export const SCHEMA_VERSION = 1;
 export const APP_ID = "triad-budget-tracker";
 export const APP_VERSION = "2.0.0";
+
+/** Import limits (Stage 5 hardening): refuse oversized files/rows before they exhaust memory. */
+export const MAX_IMPORT_BYTES = 10 * 1024 * 1024; // 10 MB
+export const MAX_IMPORT_ROWS = 25_000;
+
+/** Returns an error string when a file exceeds the import size cap, otherwise null. */
+export function checkImportFileSize(sizeBytes) {
+  const n = Number(sizeBytes);
+  if (Number.isFinite(n) && n > MAX_IMPORT_BYTES) {
+    return `File is too large (${(n / 1024 / 1024).toFixed(1)} MB). The maximum import size is ${MAX_IMPORT_BYTES / 1024 / 1024} MB.`;
+  }
+  return null;
+}
 
 export const ALL_COLLECTIONS = [
   "people",
@@ -96,7 +110,7 @@ export function exportTransactionsCSV(transactions) {
     t.description || "",
     fromCents(toCents(t.amount)).toFixed(2),
     t.recurring ? "yes" : "no"
-  ].map(toCSVField).join(","));
+  ].map((v, i) => (i === 5 ? toCSVNumberField(v) : toCSVField(v))).join(","));
   return [headers.join(","), ...rows].join("\n");
 }
 
@@ -107,7 +121,7 @@ export function exportIncomeCSV(income) {
     r.user || "",
     r.source || "",
     fromCents(toCents(r.amount)).toFixed(2)
-  ].map(toCSVField).join(","));
+  ].map((v, i) => (i === 3 ? toCSVNumberField(v) : toCSVField(v))).join(","));
   return [headers.join(","), ...rows].join("\n");
 }
 
@@ -126,7 +140,7 @@ export function exportBudgetsCSV(standardBudgets = [], monthlyBudgets = []) {
       fromCents(toCents(b.amount)).toFixed(2),
       b.month || ""
     ])
-  ].map(cols => cols.map(toCSVField).join(","));
+  ].map(cols => cols.map((v, i) => (i === 2 ? toCSVNumberField(v) : toCSVField(v))).join(","));
   return [headers.join(","), ...rows].join("\n");
 }
 
@@ -347,6 +361,16 @@ export function validateImport({
   const categoryMap = mappings.categories || {};
   const skipRows = new Set(mappings.skipRows || []);
 
+  const sizeError = checkImportFileSize(typeof text === "string" ? new TextEncoder().encode(text).length : 0);
+  if (sizeError) {
+    return {
+      ok: false, format: "too_large", isLegacy: false, error: sizeError, warnings: [],
+      collectionsPresent: [], rows: [],
+      counts: { total: 0, ready: 0, duplicate: 0, possibleDuplicate: 0, error: 1, skippedByUser: 0 },
+      unresolvedErrors: 1
+    };
+  }
+
   const detected = detectImportFormat(filename, text);
   if (detected.kind === "invalid" || detected.kind === "unsupported_version") {
     return {
@@ -493,6 +517,20 @@ export function validateImport({
     collectionsPresent = [...colsSet];
   }
 
+  if (rawItems.length > MAX_IMPORT_ROWS) {
+    return {
+      ok: false,
+      format: detected.kind,
+      isLegacy,
+      error: `Import has ${rawItems.length.toLocaleString("en-US")} rows, which exceeds the ${MAX_IMPORT_ROWS.toLocaleString("en-US")}-row limit. Split the file into smaller parts.`,
+      warnings,
+      collectionsPresent: [],
+      rows: [],
+      counts: { total: 0, ready: 0, duplicate: 0, possibleDuplicate: 0, error: 1, skippedByUser: 0 },
+      unresolvedErrors: 1
+    };
+  }
+
   const personLookup = buildPersonLookup(existingPeople, incomingPeople);
   const categoryLookup = buildCategoryLookup(existingCategories, incomingCategories);
   const seenKeysInFile = {};
@@ -523,7 +561,11 @@ export function validateImport({
       const label = String(raw.label ?? "").trim();
       if (!key) reasons.push("Missing person key");
       if (!label) reasons.push("Missing person label");
-      normalized = { key, label, color: String(raw.color || "#36a2eb") };
+      const rawColor = raw.color === undefined || raw.color === null || raw.color === "" ? "" : String(raw.color);
+      if (rawColor && !isValidPersonColor(rawColor)) {
+        notes.push(`invalid color "${rawColor.slice(0, 40)}" replaced with ${safePersonColor(rawColor)}`);
+      }
+      normalized = { key, label, color: safePersonColor(rawColor) };
     } else if (collection === "category_data") {
       const name = String(raw.name ?? "").trim();
       if (!name) reasons.push("Missing category name");
@@ -668,6 +710,140 @@ export function validateImport({
 }
 
 // ===== Commit Executor (§7.4) =====
+
+/**
+ * Replace All Data with create-first / rollback semantics (Stage 5 P1 #1).
+ *
+ * 1. Snapshot every existing record (ids + fields) of each collection present in the file.
+ * 2. Write the new records FIRST:
+ *      - normal collections: create, tracking created ids.
+ *      - people (unique `key`): a key that already exists is updated in place (previous
+ *        fields snapshotted for rollback); brand-new keys are created (ids tracked).
+ *    If ANY write fails, abort immediately and roll back: delete every record created in
+ *    this run and restore every person updated in place. Original records are never
+ *    deleted before all new records are safely written.
+ * 3. Only after every write succeeded, delete the snapshotted old records (for people,
+ *    only those whose key is not in the imported set, since matching keys were updated).
+ *    If an old-record delete fails, the result is reported as a partial failure.
+ */
+async function executeReplace(api, plan, onProgress) {
+  const present = ALL_COLLECTIONS.filter(c => plan.collectionsPresent.includes(c));
+  const toWrite = plan.rows.filter(r => (r.status === "ready" || r.status === "duplicate") && r.normalized);
+
+  const snapshots = {};
+  for (const col of present) snapshots[col] = await api.list(col);
+
+  const created = [];
+  const createdIds = [];      // [{ collection, id }]
+  const updatedPeople = [];   // [{ id, previous: { key, label, color } }]
+  const failed = [];
+  const rollbackErrors = [];
+  const keptPeopleIds = new Set();
+
+  let done = 0;
+  for (const row of toWrite) {
+    try {
+      if (row.collection === "people") {
+        const key = normalizeText(row.normalized.key);
+        const existing = (snapshots.people || []).find(p => normalizeText(p.key) === key);
+        if (existing) {
+          if (!keptPeopleIds.has(existing.id)) {
+            updatedPeople.push({
+              id: existing.id,
+              previous: { key: existing.key, label: existing.label, color: existing.color }
+            });
+            keptPeopleIds.add(existing.id);
+          }
+          await api.update("people", existing.id, row.normalized);
+          created.push({ rowNum: row.rowNum, collection: "people", id: existing.id, updatedInPlace: true });
+        } else {
+          const res = await api.create("people", row.normalized);
+          createdIds.push({ collection: "people", id: res.id });
+          created.push({ rowNum: row.rowNum, collection: "people", id: res.id });
+        }
+      } else {
+        const res = await api.create(row.collection, row.normalized);
+        createdIds.push({ collection: row.collection, id: res.id });
+        created.push({ rowNum: row.rowNum, collection: row.collection, id: res.id });
+      }
+    } catch (err) {
+      failed.push({ rowNum: row.rowNum, collection: row.collection, error: err?.message || String(err), raw: row.raw });
+      // Roll back everything written in this run; originals stay untouched.
+      for (const c of [...createdIds].reverse()) {
+        try { await api.remove(c.collection, c.id); }
+        catch (rbErr) { rollbackErrors.push({ collection: c.collection, id: c.id, error: rbErr?.message || String(rbErr) }); }
+      }
+      for (const u of updatedPeople) {
+        try { await api.update("people", u.id, u.previous); }
+        catch (rbErr) { rollbackErrors.push({ collection: "people", id: u.id, error: rbErr?.message || String(rbErr) }); }
+      }
+      const rolledBack = rollbackErrors.length === 0;
+      return {
+        mode: "replace",
+        ok: false,
+        aborted: true,
+        rolledBack,
+        partial: !rolledBack,
+        created: [],
+        skipped: [],
+        failed,
+        rollbackErrors,
+        deletedOld: 0,
+        message: rolledBack
+          ? `Replace aborted at row ${row.rowNum} (${row.collection}): ${err?.message || err}. All ${createdIds.length + updatedPeople.length} change(s) from this import were rolled back; your existing data is unchanged.`
+          : `Replace aborted at row ${row.rowNum} (${row.collection}): ${err?.message || err}. Rollback could not undo ${rollbackErrors.length} change(s). Restore the pre-replace safety backup to recover.`
+      };
+    }
+    done++;
+    onProgress(done, toWrite.length);
+  }
+
+  // All new records written: now remove the old ones.
+  let deletedOld = 0;
+  const deleteFailures = [];
+  for (const col of present) {
+    for (const rec of snapshots[col]) {
+      if (col === "people" && keptPeopleIds.has(rec.id)) continue;
+      try {
+        await api.remove(col, rec.id);
+        deletedOld++;
+      } catch (err) {
+        deleteFailures.push({ rowNum: "", collection: col, id: rec.id, error: `Could not delete old record ${rec.id}: ${err?.message || err}`, raw: rec });
+      }
+    }
+  }
+
+  if (deleteFailures.length > 0) {
+    return {
+      mode: "replace",
+      ok: false,
+      aborted: false,
+      rolledBack: false,
+      partial: true,
+      created,
+      skipped: [],
+      failed: deleteFailures,
+      rollbackErrors: [],
+      deletedOld,
+      message: `New records were written, but ${deleteFailures.length} old record(s) could not be deleted. Some old records may remain alongside the imported ones. Restore the pre-replace safety backup if needed.`
+    };
+  }
+
+  return {
+    mode: "replace",
+    ok: true,
+    aborted: false,
+    rolledBack: false,
+    partial: false,
+    created,
+    skipped: [],
+    failed: [],
+    rollbackErrors: [],
+    deletedOld,
+    message: `Replaced ${present.join(", ")}: ${created.length} record(s) written, ${deletedOld} old record(s) removed.`
+  };
+}
+
 export async function executeImport({
   api,
   plan,
@@ -691,34 +867,12 @@ export async function executeImport({
     if (!safetyBackupDownloaded) {
       throw new Error("Replace All Data is blocked until the mandatory pre-replace safety backup has been downloaded.");
     }
+    return executeReplace(api, plan, onProgress);
   }
 
   const created = [];
   const skipped = [];
   const failed = [];
-
-  if (mode === "replace") {
-    // Replace only collections present in the import file (§7.6)
-    for (const col of plan.collectionsPresent) {
-      const existing = await api.list(col);
-      for (const rec of existing) {
-        await api.remove(col, rec.id);
-      }
-    }
-    const toWrite = plan.rows.filter(r => r.status === "ready" || r.status === "duplicate");
-    let done = 0;
-    for (const row of toWrite) {
-      try {
-        const res = await api.create(row.collection, row.normalized);
-        created.push({ rowNum: row.rowNum, collection: row.collection, id: res.id });
-      } catch (err) {
-        failed.push({ rowNum: row.rowNum, collection: row.collection, error: err.message, raw: row.raw });
-      }
-      done++;
-      onProgress(done, toWrite.length);
-    }
-    return { mode, created, skipped, failed };
-  }
 
   // Merge & Skip Duplicates: re-fetch fresh data per collection so mid-batch retries are 100% idempotent
   const freshKeys = {};
@@ -752,7 +906,19 @@ export async function executeImport({
     }
   }
 
-  return { mode, created, skipped, failed };
+  return {
+    mode,
+    ok: failed.length === 0,
+    aborted: false,
+    rolledBack: false,
+    partial: failed.length > 0 && created.length > 0,
+    created,
+    skipped,
+    failed,
+    message: failed.length
+      ? `Merge finished with ${failed.length} failed row(s): ${created.length} created, ${skipped.length} skipped.`
+      : `Merged ${created.length} record(s), ${skipped.length} skipped.`
+  };
 }
 
 // ===== Error Report CSV =====
@@ -763,6 +929,19 @@ export function buildErrorReportCSV(failedRows = []) {
     f.collection || "",
     f.error || "",
     JSON.stringify(f.raw ?? {})
-  ].map(toCSVField).join(","));
+  ].map((v, i) => (i === 0 ? toCSVNumberField(v) : toCSVField(v))).join(","));
   return [headers.join(","), ...rows].join("\n");
+}
+
+// ===== Stage 5 guards (pure, unit-tested) =====
+
+/** Replace may only be unlocked when the safety backup was produced from fully loaded history. */
+export function canUnlockReplaceAfterBackup({ backupOk, fullHistoryLoaded } = {}) {
+  return backupOk === true && fullHistoryLoaded === true;
+}
+
+/** True when an import result is a failure, abort, rollback, partial write, or has failed rows. */
+export function importResultFailed(res) {
+  if (!res) return false;
+  return res.ok === false || res.aborted === true || res.rolledBack === true || res.partial === true || (res.failed?.length || 0) > 0;
 }

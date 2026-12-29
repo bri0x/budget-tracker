@@ -1,57 +1,45 @@
-# Budget Tracker
+# Triad Budget Tracker
 
-A self-hosted budget tracker for a household. Log spending and income, set monthly budgets per category, and see where the money goes. Everything runs on your own machine. There's no account, no cloud, and no build step: just a static web page and [PocketBase](https://pocketbase.io).
+A self-hosted household budget tracker built as a zero-build static web app on top of [PocketBase](https://pocketbase.io) `0.39.4`. Designed with the Foundry **Warmind HUD** visual geometry and **30 Foundry shaders** (defaulting to `WARMIND`), running **100% offline/air-gapped** with self-hosted Chart.js and WOFF2 fonts — zero external CDN requests.
 
-- **Transactions & income:** add inline, double-click to edit, search, and mark entries recurring
-- **Budgets:** a standard amount per category, with per-month overrides and progress bars
-- **Charts & reports:** budget vs. spent, 6-month trends, a savings tracker, and category breakdowns
-- **Multiple people:** add, rename and recolor people in the app; each has their own records, plus a combined "All" view
-- **Export** to JSON or CSV, and dark mode
+## Features
+
+- **6-Tab Household HUD:** `OVERVIEW`, `LEDGER`, `INCOME`, `BUDGETS`, `REPORTS`, and `SETTINGS`, plus a thumb-reachable 5-slot mobile bottom bar with a raised diamond `+` FAB.
+- **Household & Shared Account Scope:** Switch between `ALL HOUSEHOLD`, individual people, and `BILLS ACCT` (visually separated, with a partial-scope notice when viewing a single person).
+- **Attention-First Category Budgets:** All categories displayed with `OVER` and `≥90%` pinned to the top and 16-segment telemetry meters.
+- **Fast Paginated Ledger & Slide-Over Inspector:** 25/50/ALL pagination, `ALL / RECURRING / ONE-OFF` filters, search, sort, single-tap edit even in `ALL` scope, **Save & Add Another** (`⌘↵` / `Ctrl+Enter`), and 5-second two-step delete confirmation.
+- **Resilient Sync:** Rolling 12-month boot window, integer-cent money math, pessimistic saves with `record.updated` Optimistic Concurrency Control (OCC) and dirty-field `PATCH`, 10s/15s `AbortController` timeouts, `OFFLINE · READ-ONLY` masthead banner, and idempotent **Preview & Confirm** recurring rollover.
+- **30-Shader Foundry Switcher:** Consumes `pb_public/vendor/themes.json` (`foundry_theme` localStorage + `?theme=` URL parameter) with strictly decoupled WCAG AA semantic status colors across dark and light shaders (including `CHATTERWHITE`).
+- **Import & Export System:** Full household `schema_version: 1` JSON backups, scoped CSV exports (Transactions, Income, Category Budgets), downloadable blank CSV template, and a dry-run validating importer supporting **Merge & Skip Duplicates**, guarded **Replace All Data** (typed `REPLACE` + mandatory pre-replace backup), and legacy `v1.1.0` compatibility. See **[docs/IMPORT-EXPORT.md](docs/IMPORT-EXPORT.md)**.
 
 ## Quick start
 
 ```sh
-git clone https://github.com/bri0x/budget-tracker.git
-cd budget-tracker
 ./setup.sh                                          # macOS / Linux
 powershell -ExecutionPolicy Bypass -File setup.ps1  # Windows
 ```
 
-Setup downloads PocketBase and checks its checksum, then creates `pb_public/config.js`. Start the app:
+Start the app:
 
 | | |
 |---|---|
 | **Windows** | double-click `Launch Budget Tracker.bat` |
 | **macOS / Linux** | `./launch.sh` |
 
-It opens at <http://127.0.0.1:8090>. The first time it runs, it creates an empty database with two placeholder users and a starter set of categories (Housing, Bills, Food, and so on). Rename people under *Manage Users* and categories under *Manage Categories*.
+Open <http://127.0.0.1:8090> (or <http://127.0.0.1:8090/?demo=1> for an in-memory demo household that never touches your database).
 
-**Just looking?** Open <http://127.0.0.1:8090/?demo> to see a made-up household with seven months of data. Demo mode runs entirely in the browser and never touches your database.
+Running on a Linux server or Kubernetes/k3s? See **[docs/linux-server.md](docs/linux-server.md)**.
 
-Running it on a Linux server or as a service? See **[docs/linux-server.md](docs/linux-server.md)**.
+## Self-Hosted Vendor Assets
 
-## Configuration
+All runtime assets are vendored locally in `pb_public/vendor/`:
+- `pb_public/vendor/chart.umd.min.js` (Chart.js `4.5.1`)
+- `pb_public/vendor/themes.json` (30 Foundry shaders)
+- `pb_public/vendor/fonts/` (`Saira SemiCondensed`, `IBM Plex Sans`, `IBM Plex Mono` WOFF2)
 
-`pb_public/config.js` (gitignored):
+## Backups & Import/Export
 
-```js
-window.BUDGET_CONFIG = {
-  users: [
-    { id: "alex", label: "Alex", color: "#36a2eb" },
-    { id: "sam",  label: "Sam",  color: "#e44d7b" }
-  ],
-  pbUrl: ""   // leave empty unless the page is hosted somewhere other than PocketBase
-};
-```
-
-`users` is only the **starting** list: the first time the app loads, it copies these people into the database. After that, manage people in the app under *Manage Users*, and changes to `users` here are ignored. You can skip editing it entirely and rename the placeholders in the app.
-
-## Good to know
-
-- **Keep it local.** The API has no login, so anyone who can reach the server can read or delete your data. That's fine on the default `127.0.0.1`; don't expose it to a network without adding auth first.
-- **Back up** with *Export JSON* in the app, or by copying `pb_data/` while PocketBase is stopped.
-- **Admin dashboard** (optional) is at <http://127.0.0.1:8090/_/>. Create a login with `./pocketbase superuser upsert you@example.com <password>`.
-- **Editing the app:** the code is in `pb_public/` (plain HTML, CSS and JS modules). Save a file and refresh the browser.
+Use **SETTINGS → Export Center** to download a **Full Household Backup (`.json`)** covering all 6 PocketBase collections across the entire household (note: older `v1.1.0` JSON/CSV exports only included the currently selected person). Full format specifications and recovery steps are documented in **[docs/IMPORT-EXPORT.md](docs/IMPORT-EXPORT.md)**.
 
 ## Tests
 
@@ -59,11 +47,11 @@ window.BUDGET_CONFIG = {
 npm test
 ```
 
-You need Node.js 20 or newer, and nothing else: there's no `npm install`. The tests cover the money and date logic, including month math in 7 time zones, plus the demo data.
+Runs the Node.js built-in test runner (`node --test`) with zero `npm install` required — covering integer-cent math, time-zone month math, OCC/dirty-field patching, idempotent recurring rollover, and JSON/CSV import/export validation.
 
 ## Docs
 
-[Architecture](docs/architecture.md) · [Operations & troubleshooting](docs/operations.md) · [Linux server](docs/linux-server.md) · [Changelog](CHANGELOG.md)
+[Import & Export Guide](docs/IMPORT-EXPORT.md) · [Architecture](docs/architecture.md) · [Operations & troubleshooting](docs/operations.md) · [Linux server](docs/linux-server.md) · [Changelog](CHANGELOG.md)
 
 ## License
 

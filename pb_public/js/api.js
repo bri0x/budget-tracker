@@ -8,6 +8,11 @@
 export const READ_TIMEOUT_MS = 10_000;
 export const WRITE_TIMEOUT_MS = 15_000;
 
+/** Percent-encode a collection name or record id before placing it in a URL path. */
+export function encodePathSegment(value) {
+  return encodeURIComponent(String(value ?? ""));
+}
+
 export class ApiError extends Error {
   constructor(message, { status = 0, isTimeout = false, isNetworkError = false, isAuthError = false } = {}) {
     super(message);
@@ -62,7 +67,7 @@ export function createPocketBaseApi(baseUrl = "", { readTimeoutMs = READ_TIMEOUT
       const params = new URLSearchParams({ perPage: String(options.perPage || 500) });
       if (options.filter) params.set("filter", options.filter);
       if (options.sort) params.set("sort", options.sort);
-      const base = `${baseUrl}/api/collections/${collection}/records?${params.toString()}`;
+      const base = `${baseUrl}/api/collections/${encodePathSegment(collection)}/records?${params.toString()}`;
       const first = await (await request(base, { method: "GET" }, readTimeoutMs)).json();
       let items = first.items || [];
       for (let p = 2; p <= (first.totalPages || 1); p++) {
@@ -72,19 +77,19 @@ export function createPocketBaseApi(baseUrl = "", { readTimeoutMs = READ_TIMEOUT
       return items;
     },
     async getOne(collection, id) {
-      const res = await request(`${baseUrl}/api/collections/${collection}/records/${id}`, { method: "GET" }, readTimeoutMs);
+      const res = await request(`${baseUrl}/api/collections/${encodePathSegment(collection)}/records/${encodePathSegment(id)}`, { method: "GET" }, readTimeoutMs);
       return res.json();
     },
     async create(collection, body) {
-      const res = await request(`${baseUrl}/api/collections/${collection}/records`, { method: "POST", ...json(body) }, writeTimeoutMs);
+      const res = await request(`${baseUrl}/api/collections/${encodePathSegment(collection)}/records`, { method: "POST", ...json(body) }, writeTimeoutMs);
       return res.json();
     },
     async update(collection, id, body) {
-      const res = await request(`${baseUrl}/api/collections/${collection}/records/${id}`, { method: "PATCH", ...json(body) }, writeTimeoutMs);
+      const res = await request(`${baseUrl}/api/collections/${encodePathSegment(collection)}/records/${encodePathSegment(id)}`, { method: "PATCH", ...json(body) }, writeTimeoutMs);
       return res.json();
     },
     async remove(collection, id) {
-      await request(`${baseUrl}/api/collections/${collection}/records/${id}`, { method: "DELETE" }, writeTimeoutMs);
+      await request(`${baseUrl}/api/collections/${encodePathSegment(collection)}/records/${encodePathSegment(id)}`, { method: "DELETE" }, writeTimeoutMs);
     }
   };
 }

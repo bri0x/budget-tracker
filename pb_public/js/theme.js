@@ -19,9 +19,14 @@ export function isLightTheme(theme) {
   return hexLuminance(theme?.ground) > 0.55;
 }
 
+/** Own-property lookup only, so "__proto__", "constructor", "toString" etc. are never treated as shaders. */
+export function hasShader(themes, key) {
+  return Boolean(themes) && typeof themes === "object" && typeof key === "string" && Object.hasOwn(themes, key);
+}
+
 export function applyShader(key, themes) {
-  const chosenKey = themes[key] ? key : DEFAULT_SHADER;
-  const t = themes[chosenKey] || themes[DEFAULT_SHADER];
+  const chosenKey = hasShader(themes, key) ? key : DEFAULT_SHADER;
+  const t = hasShader(themes, chosenKey) ? themes[chosenKey] : null;
   if (!t) return DEFAULT_SHADER;
 
   const root = document.documentElement;
@@ -65,7 +70,7 @@ export function applyShader(key, themes) {
   return chosenKey;
 }
 
-export async function loadShaders(url = "./vendor/themes.json") {
+export async function loadShaders(url = "./vendor/themes.json?v=2.0.1") {
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) throw new Error(`Failed to load shaders: ${res.status}`);
   return res.json();
@@ -74,10 +79,10 @@ export async function loadShaders(url = "./vendor/themes.json") {
 export function resolveInitialShader(themes) {
   const params = new URLSearchParams(window.location.search);
   const fromUrl = params.get("theme");
-  if (fromUrl && themes[fromUrl]) return fromUrl;
+  if (fromUrl && hasShader(themes, fromUrl)) return fromUrl;
   try {
     const saved = localStorage.getItem(STORAGE_KEY);
-    if (saved && themes[saved]) return saved;
+    if (saved && hasShader(themes, saved)) return saved;
   } catch { /* ignore */ }
   return DEFAULT_SHADER;
 }

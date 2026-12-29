@@ -34,6 +34,20 @@ export function fmtSigned(n) {
   return c > 0 ? `+$${fmt(fromCents(c))}` : `-$${fmt(fromCents(-c))}`;
 }
 
+/**
+ * Category budget status label in household wording (Design Brief / mockup 01):
+ * "-$143 over" when over budget, "+$50 left" otherwise. Whole dollars drop ".00";
+ * amounts with cents keep two decimals (e.g. "-$12.50 over").
+ */
+export function fmtBudgetDelta(remaining) {
+  const c = toCents(remaining);
+  const abs = Math.abs(c);
+  const text = abs % 100 === 0
+    ? (abs / 100).toLocaleString("en-US", { maximumFractionDigits: 0 })
+    : (abs / 100).toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+  return c < 0 ? `-$${text} over` : `+$${text} left`;
+}
+
 export function netSavingsRate(incomeAmount, spendingAmount) {
   const incC = toCents(incomeAmount);
   if (incC <= 0) return 0;
@@ -419,6 +433,16 @@ export function calcDebtPayoffGuard(balance, apr, monthlyPayment) {
  * Accepts optional leading $, commas, up to 2 decimal places.
  * Flags negative amounts and rejects >2 decimals or invalid strings.
  */
+/** Largest absolute amount accepted on import/entry (1 billion dollars). */
+export const MAX_AMOUNT = 1_000_000_000;
+
+function checkAmountBounds(num, cents, label) {
+  if (!Number.isSafeInteger(cents) || Math.abs(num) > MAX_AMOUNT) {
+    return { ok: false, error: `Amount ${label} is too large (maximum ${MAX_AMOUNT.toLocaleString("en-US")})` };
+  }
+  return null;
+}
+
 export function parseAmountToCents(raw) {
   if (typeof raw === "number") {
     if (!Number.isFinite(raw)) return { ok: false, error: "Invalid amount" };
@@ -426,6 +450,8 @@ export function parseAmountToCents(raw) {
     const dec = str.includes(".") ? str.split(".")[1].length : 0;
     if (dec > 2) return { ok: false, error: "More than 2 decimal places" };
     const cents = Math.round(raw * 100);
+    const bound = checkAmountBounds(raw, cents, String(raw));
+    if (bound) return bound;
     return { ok: true, cents, amount: fromCents(cents), negative: cents < 0 };
   }
   const s = String(raw ?? "").trim();
@@ -441,6 +467,8 @@ export function parseAmountToCents(raw) {
   const num = Number(cleaned);
   if (!Number.isFinite(num)) return { ok: false, error: `Invalid amount "${s}"` };
   const cents = Math.round(num * 100);
+  const bound = checkAmountBounds(num, cents, `"${s}"`);
+  if (bound) return bound;
   return { ok: true, cents, amount: fromCents(cents), negative: cents < 0 };
 }
 
@@ -485,6 +513,20 @@ export function describeCategoryRemoval(plan, labelFor = id => id) {
 }
 
 // ===== People =====
+/** Strict person badge color: exactly #RRGGBB. Anything else (e.g. url(...)) is rejected/sanitized. */
+export const PERSON_COLOR_RE = /^#[0-9a-fA-F]{6}$/;
+export const DEFAULT_PERSON_COLOR = "#36a2eb";
+
+export function isValidPersonColor(color) {
+  return typeof color === "string" && PERSON_COLOR_RE.test(color);
+}
+
+/** Returns the color if it is a strict #RRGGBB hex, otherwise a safe palette fallback. */
+export function safePersonColor(color, fallback = DEFAULT_PERSON_COLOR) {
+  if (isValidPersonColor(color)) return color;
+  return isValidPersonColor(fallback) ? fallback : DEFAULT_PERSON_COLOR;
+}
+
 export const PERSON_COLORS = ["#36a2eb", "#e44d7b", "#4caf50", "#ff9f40", "#9966ff", "#ffcd56", "#4bc0c0", "#8d6e63"];
 
 /** Identify shared household account (e.g. Bills Acct) so UI can separate it from individual people. */
@@ -554,9 +596,21 @@ export function describePersonRemoval(plan, label = plan.user) {
 }
 
 // ===== Export =====
-export function toCSVField(val) {
-  const s = String(val ?? "");
+/**
+ * RFC 4180 field encoding with CSV formula-injection neutralization.
+ * Text cells whose first character is = + - @ TAB or CR are prefixed with a single quote
+ * so spreadsheet apps treat them as text. Pass { numeric: true } for numeric amount
+ * columns so values like -12.34 are exported untouched.
+ */
+export function toCSVField(val, { numeric = false } = {}) {
+  let s = String(val ?? "");
+  if (!numeric && /^[=+\-@\t\r]/.test(s)) s = "'" + s;
   return /[,"\n\r]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
+}
+
+/** Numeric CSV cell (amounts): RFC 4180 quoting only, never formula-prefixed. */
+export function toCSVNumberField(val) {
+  return toCSVField(val, { numeric: true });
 }
 
 export function transactionsToCSV(transactions) {
@@ -564,6 +618,6 @@ export function transactionsToCSV(transactions) {
   const rows = transactions.map(t => [
     t.date, t.category, t.subcategory, t.description || "",
     fromCents(toCents(t.amount)).toFixed(2), t.recurring ? "Yes" : "No", t.user || ""
-  ].map(toCSVField).join(","));
+  ].map((v, i) => (i === 4 ? toCSVNumberField(v) : toCSVField(v))).join(","));
   return [headers.join(","), ...rows].join("\n");
 }

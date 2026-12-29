@@ -1,5 +1,13 @@
 # Changelog
 
+## 2.0.0 — Triad Budget Tracker Reskin (2026-12-28)
+- Rebranded UI to **Triad Budget Tracker** with Warmind HUD stepped-notch geometry and 30-shader Foundry switcher (`WARMIND` default, WCAG AA semantic status color decoupling across dark and light shaders).
+- Replaced 9-section mega-scroll with 6 focused tabs (`OVERVIEW`, `LEDGER`, `INCOME`, `BUDGETS`, `REPORTS`, `SETTINGS`) and a mobile 5-slot thumb-reachable bottom bar with raised diamond `+` FAB.
+- Added single-tap Slide-Over Inspector editable in `ALL` scope with **Save & Add Another** (`⌘↵`), OCC `record.updated` conflict detection, dirty-field `PATCH`, and 5-second two-step delete.
+- Self-hosted Chart.js `4.5.1` and WOFF2 fonts in `pb_public/vendor/` (zero external CDN requests).
+- Hardened sync with rolling 12-month PocketBase boot window, integer-cent math, 10s/15s `AbortController` timeouts, `OFFLINE · READ-ONLY` banner, `visibilitychange` revalidation, and idempotent **Preview & Confirm** recurring rollover.
+- Added full **Import / Export System** (`schema_version: 1` JSON backups, scoped CSV exports, blank template, dry-run validating importer with Merge & Replace All safety gates, and legacy `v1.1.0` compatibility) plus `docs/IMPORT-EXPORT.md`.
+
 Notable changes to this project. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
 ## [Unreleased]
