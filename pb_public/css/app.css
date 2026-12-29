@@ -1,22 +1,22 @@
-/* Triad Budget Tracker — Warmind HUD Design System (30-Shader Foundry Standard) */
+/* Budget Tracker — Warmind HUD Design System (30-Shader Foundry Standard) */
 
 @font-face {
   font-family: "Saira SemiCondensed";
-  src: url("../vendor/fonts/font-saira-500.woff2?v=2.0.1") format("woff2");
+  src: url("../vendor/fonts/font-saira-500.woff2?v=2.1.0") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "IBM Plex Sans";
-  src: url("../vendor/fonts/font-plex.woff2?v=2.0.1") format("woff2");
+  src: url("../vendor/fonts/font-plex.woff2?v=2.1.0") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;
 }
 @font-face {
   font-family: "IBM Plex Mono";
-  src: url("../vendor/fonts/font-mono-400.woff2?v=2.0.1") format("woff2");
+  src: url("../vendor/fonts/font-mono-400.woff2?v=2.1.0") format("woff2");
   font-weight: 400 700;
   font-style: normal;
   font-display: swap;

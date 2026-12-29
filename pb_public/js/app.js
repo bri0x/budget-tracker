@@ -1,8 +1,8 @@
-// Triad Budget Tracker — Main SPA Controller (Zero-build ES Module)
+// Budget Tracker — Main SPA Controller (Zero-build ES Module)
 // Compatible with PocketBase 0.39.4 v1.1.0 schema (6 collections, zero backend changes).
 
-import { createPocketBaseApi, createMemoryApi, ApiError } from "./api.js?v=2.0.1";
-import { generateDemoData } from "./demo-data.js?v=2.0.1";
+import { createPocketBaseApi, createMemoryApi, ApiError } from "./api.js?v=2.1.0";
+import { generateDemoData } from "./demo-data.js?v=2.1.0";
 import {
   fmt, fmtSigned, fmtBudgetDelta, toCents, fromCents, netSavingsRate,
   monthKey, dateKey, addMonths, parseMonth, monthSeq,
@@ -13,8 +13,9 @@ import {
   hasConflict, diffDirtyFields,
   isBillsAccount, nextPersonColor, newPersonKey, peopleToSeed, safePersonColor,
   personRemovalPlan, describePersonRemoval,
-  categoryRemovalPlan, describeCategoryRemoval
-} from "./lib.js?v=2.0.1";
+  categoryRemovalPlan, describeCategoryRemoval,
+  SPEND_TYPES, SPEND_TYPE_LABELS, spendType, coreSplit, firstSharedMonth
+} from "./lib.js?v=2.1.0";
 import {
   APP_VERSION, ALL_COLLECTIONS,
   buildBackupV1, filterByDateScope,
@@ -22,10 +23,10 @@ import {
   validateImport, executeImport, buildErrorReportCSV,
   checkImportFileSize, MAX_IMPORT_BYTES,
   canUnlockReplaceAfterBackup, importResultFailed
-} from "./import-export.js?v=2.0.1";
+} from "./import-export.js?v=2.1.0";
 import {
   loadShaders, applyShader, resolveInitialShader, DEFAULT_SHADER
-} from "./theme.js?v=2.0.1";
+} from "./theme.js?v=2.1.0";
 
 const CONFIG = window.BUDGET_CONFIG || {};
 const URL_PARAMS = new URLSearchParams(window.location.search);
@@ -65,6 +66,7 @@ const state = {
 
   // Reports controls
   reportCategory: "",
+  coreRange: 6, // months in the Core vs Nice-to-have report
 
   // Inspector state
   inspector: null, // { kind: "transaction"|"income"|"budget", mode: "create"|"edit", record, snapshotUpdated, dirty, conflict, deleteArmedUntil, deleteTimer }
@@ -256,7 +258,7 @@ async function ensureFullHistory() {
 // ===== Shaders =====
 async function initShaders() {
   try {
-    state.shaders = await loadShaders("./vendor/themes.json?v=2.0.1");
+    state.shaders = await loadShaders("./vendor/themes.json?v=2.1.0");
   } catch {
     state.shaders = {
       warmind: {
@@ -927,6 +929,8 @@ function renderReports(container) {
       </div>
     </section>
 
+    ${renderCorePlate()}
+
     <div class="plate">
       <span class="corner-pip"></span>
       <div class="plate-in">
@@ -998,6 +1002,131 @@ function renderReports(container) {
   }));
 
   renderCashflowChart("repTrendChart", incs, txs);
+  renderCoreCharts();
+}
+
+// ===== Core vs Nice-to-have (always the whole household, whatever the scope) =====
+// Each subcategory's type lives on category_data.types. See coreSplit() in lib.js.
+function coreTypes() {
+  return Object.fromEntries(state.category_data.map(c => [
+    c.name, (c.types && typeof c.types === "object" && !Array.isArray(c.types)) ? c.types : {}
+  ]));
+}
+function coreReportData() {
+  const people = state.people.map(p => ({ key: p.key, label: p.label, color: safePersonColor(p.color) }));
+  const keys = people.map(p => p.key);
+  // Skip months before everyone has records: they'd compare someone against nothing.
+  const start = firstSharedMonth(state.transactions, keys);
+  let months = monthSeq(state.coreRange, parseMonth(state.month)).filter(m => !start || m >= start);
+  if (!months.length) months = [state.month];
+  const types = coreTypes();
+  const splits = months.map(m => coreSplit(state.transactions, state.income, types, m, keys));
+  return { people, months, splits };
+}
+const pctText = v => (v === null || v === undefined) ? "—" : `${Math.round(v * 100)}%`;
+const toPct = v => (v === null || v === undefined) ? null : Math.round(v * 1000) / 10;
+
+function renderCorePlate() {
+  const { people, splits } = coreReportData();
+  const now = splits[splits.length - 1];
+  const typed = state.category_data.some(c => c.types && Object.keys(c.types).length);
+  const rangeOpts = [3, 6, 12].map(n => `<option value="${n}" ${n === state.coreRange ? "selected" : ""}>LAST ${n} MONTHS</option>`).join("");
+  const row = (label, p, isHousehold = false) => `
+    <tr>
+      <td>${esc(label)}</td>
+      <td class="num ok">$${fmt(isHousehold ? p.income : p.ownIncome)}</td>
+      <td class="num">$${fmt(isHousehold ? p.core : p.netCore)}</td>
+      <td class="num">$${fmt(p.nice)}</td>
+      <td class="num">$${fmt(p.separate)}</td>
+      <td class="num">${pctText(p.corePct)}</td>
+      <td class="num">${isHousehold ? "100%" : pctText(p.coreShare)}</td>
+      <td class="num">${isHousehold ? "100%" : pctText(p.incomeShare)}</td>
+    </tr>`;
+  return `
+    <div class="plate" style="margin-bottom:16px;">
+      <span class="corner-pip"></span>
+      <div class="plate-in">
+        <div class="ph cy-head">
+          <h2>Core vs Nice-to-have</h2>
+          <select class="input" id="coreRangeSelect" aria-label="Core vs nice-to-have time range">${rangeOpts}</select>
+        </div>
+        <div class="muted" style="font-size:12px;margin-bottom:10px;">
+          Whole household, whatever scope is selected. Set each subcategory's type in Settings &rarr; Manage Categories.
+          A transfer (money one person sends another) counts as the sender's core cost and comes off the receiver's.
+          Starts no earlier than the first month everyone has records.
+          ${typed ? "" : `<strong>No types set yet, so everything counts as nice-to-have.</strong>`}
+        </div>
+        <div class="reports-grid" style="margin-bottom:12px;">
+          <div><h3 class="mono" style="font-size:12px;">Core and nice-to-have by person</h3><div class="chart-wrap"><canvas id="repCoreNice"></canvas></div></div>
+          <div><h3 class="mono" style="font-size:12px;">Core as % of spending</h3><div class="chart-wrap"><canvas id="repCorePct"></canvas></div></div>
+          <div><h3 class="mono" style="font-size:12px;">Share of household core costs</h3><div class="chart-wrap"><canvas id="repCoreShare"></canvas></div></div>
+        </div>
+        <div class="table-wrap">
+          <table class="hud-table">
+            <thead><tr>
+              <th>${esc(state.month)}</th><th class="num">Income</th><th class="num">Core</th><th class="num">Nice-to-have</th>
+              <th class="num">Separate</th><th class="num">Core % of spending</th><th class="num">Share of core</th><th class="num">Share of income</th>
+            </tr></thead>
+            <tbody>
+              ${people.map(p => row(p.label, now.users[p.key])).join("")}
+              ${row("Household", now.household, true)}
+            </tbody>
+          </table>
+        </div>
+      </div>
+    </div>`;
+}
+
+function renderCoreCharts() {
+  if (!window.Chart || !document.getElementById("repCoreNice")) return;
+  const { people, months, splits } = coreReportData();
+  const ink = getCssVar("--ink");
+  const muted = getCssVar("--muted");
+  const line = getCssVar("--line");
+  const font = { family: "IBM Plex Mono", size: 11 };
+  const legend = { labels: { color: ink, font } };
+  const xAxis = { ticks: { color: muted, font }, grid: { color: line } };
+  const pctAxis = { min: 0, max: 100, ticks: { color: muted, font, callback: v => `${v}%` }, grid: { color: line } };
+  const fade = c => /^#[0-9a-f]{6}$/i.test(c) ? `${c}66` : c;
+
+  state.charts.push(new window.Chart($("#repCoreNice").getContext("2d"), {
+    type: "bar",
+    data: {
+      labels: months,
+      datasets: people.flatMap(p => [
+        { label: `${p.label}: core`, data: splits.map(s => s.users[p.key].netCore), backgroundColor: p.color, stack: p.key },
+        { label: `${p.label}: nice-to-have`, data: splits.map(s => s.users[p.key].nice), backgroundColor: fade(p.color), stack: p.key }
+      ])
+    },
+    options: {
+      responsive: true, maintainAspectRatio: false, plugins: { legend },
+      scales: { x: { ...xAxis, stacked: true }, y: { stacked: true, ticks: { color: muted, font, callback: v => `$${Number(v).toLocaleString()}` }, grid: { color: line } } }
+    }
+  }));
+
+  state.charts.push(new window.Chart($("#repCorePct").getContext("2d"), {
+    type: "line",
+    data: {
+      labels: months,
+      datasets: [
+        ...people.map(p => ({ label: p.label, data: splits.map(s => toPct(s.users[p.key].corePct)), borderColor: p.color, backgroundColor: p.color, spanGaps: true })),
+        { label: "Household", data: splits.map(s => toPct(s.household.corePct)), borderColor: muted, backgroundColor: muted, borderDash: [6, 4], spanGaps: true }
+      ]
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend }, scales: { x: xAxis, y: pctAxis } }
+  }));
+
+  state.charts.push(new window.Chart($("#repCoreShare").getContext("2d"), {
+    type: "line",
+    data: {
+      labels: months,
+      datasets: people.flatMap(p => [
+        { label: `${p.label}: share of core`, data: splits.map(s => toPct(s.users[p.key].coreShare)), borderColor: p.color, backgroundColor: p.color, spanGaps: true },
+        { label: `${p.label}: share of income`, data: splits.map(s => toPct(s.users[p.key].incomeShare)), borderColor: p.color, backgroundColor: p.color, borderDash: [6, 4], spanGaps: true }
+      ])
+    },
+    options: { responsive: true, maintainAspectRatio: false, plugins: { legend }, scales: { x: xAxis, y: pctAxis } }
+  }));
 }
 
 // ===== TAB 6: SETTINGS (Export Center, Safe Importer, People, Categories) =====
@@ -1187,6 +1316,16 @@ function renderSettings(container) {
           </div>
         </div>
         <input class="input" data-cat-subs="${esc(cat.id)}" value="${esc(subsStr)}" placeholder="Comma-separated subcategories" style="height:30px;font-size:12px;" />
+        ${(cat.subcategories || []).length ? `
+        <div class="cat-types" style="display:grid;grid-template-columns:repeat(auto-fill,minmax(210px,1fr));gap:6px;">
+          ${(cat.subcategories || []).map(sub => `
+            <label class="mono" style="display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:11px;">
+              <span>${esc(sub)}</span>
+              <select class="input" data-cat-type="${esc(cat.id)}" data-sub="${esc(sub)}" aria-label="Type for ${esc(cat.name)} / ${esc(sub)}" style="height:28px;font-size:11px;width:auto;" ${state.offline ? "disabled" : ""}>
+                ${SPEND_TYPES.map(t => `<option value="${t}" ${spendType(coreTypes(), cat.name, sub) === t ? "selected" : ""}>${SPEND_TYPE_LABELS[t]}</option>`).join("")}
+              </select>
+            </label>`).join("")}
+        </div>` : ""}
       </div>
     `;
   }).join("");
@@ -1268,7 +1407,7 @@ function renderSettings(container) {
           <div class="dropzone" id="importDropzone">
             <input type="file" id="importFileInput" accept=".json,.csv,application/json,text/csv" class="hidden" />
             <div class="disp" style="font-size:15px;">DROP .JSON OR .CSV BACKUP HERE — OR CLICK TO BROWSE</div>
-            <div class="muted" style="font-size:12px;margin-top:4px;">Validated locally before anything is saved. Supports Triad v1 JSON, legacy v1.1.0 budget_data.json, and CSV.</div>
+            <div class="muted" style="font-size:12px;margin-top:4px;">Validated locally before anything is saved. Supports v1 backup JSON, legacy v1.1.0 budget_data.json, and CSV.</div>
           </div>
 
           ${previewHtml}
@@ -1855,7 +1994,7 @@ function recomputeImportPlan() {
   }
 }
 
-async function downloadFullBackupV1(prefix = "triad-budget-backup") {
+async function downloadFullBackupV1(prefix = "budget-budget-backup") {
   const hist = await ensureFullHistory();
   if (!hist.ok || state.fullHistoryLoaded !== true) {
     // Never hand out a backup that only covers the 12-month boot window.
@@ -2059,7 +2198,7 @@ function bindEvents() {
       return;
     }
     if (e.target.closest("#exportJsonV1Btn")) {
-      const backup = await downloadFullBackupV1("triad-budget-backup");
+      const backup = await downloadFullBackupV1("budget-budget-backup");
       if (!backup.ok) showToast("Backup not downloaded: full history could not be loaded. Retry sync and try again.", "bad");
       else showToast("Full Household Backup (.json) downloaded", "ok");
       return;
@@ -2067,21 +2206,21 @@ function bindEvents() {
     if (e.target.closest("#exportTxCsvBtn")) {
       if (state.exportDateScope !== "current_month") await ensureFullHistory();
       const rows = filterByDateScope(scopedRecords(state.transactions), state.exportDateScope, state.month);
-      triggerDownload(`triad-transactions-${state.exportDateScope}-${state.month}.csv`, exportTransactionsCSV(rows), "text/csv;charset=utf-8");
+      triggerDownload(`budget-transactions-${state.exportDateScope}-${state.month}.csv`, exportTransactionsCSV(rows), "text/csv;charset=utf-8");
       showToast(`Exported ${rows.length} transactions to CSV`, "ok");
       return;
     }
     if (e.target.closest("#exportIncCsvBtn")) {
       if (state.exportDateScope !== "current_month") await ensureFullHistory();
       const rows = filterByDateScope(scopedRecords(state.income), state.exportDateScope, state.month);
-      triggerDownload(`triad-income-${state.exportDateScope}-${state.month}.csv`, exportIncomeCSV(rows), "text/csv;charset=utf-8");
+      triggerDownload(`budget-income-${state.exportDateScope}-${state.month}.csv`, exportIncomeCSV(rows), "text/csv;charset=utf-8");
       showToast(`Exported ${rows.length} income rows to CSV`, "ok");
       return;
     }
     if (e.target.closest("#exportBudCsvBtn")) {
       const std = scopedRecords(state.standard_budgets);
       const mon = filterByDateScope(scopedRecords(state.monthly_budgets), state.exportDateScope, state.month);
-      triggerDownload(`triad-budgets-${state.exportDateScope}-${state.month}.csv`, exportBudgetsCSV(std, mon), "text/csv;charset=utf-8");
+      triggerDownload(`budget-budgets-${state.exportDateScope}-${state.month}.csv`, exportBudgetsCSV(std, mon), "text/csv;charset=utf-8");
       showToast("Exported category budgets to CSV", "ok");
       return;
     }
@@ -2102,7 +2241,7 @@ function bindEvents() {
       return;
     }
     if (e.target.closest("#impSafetyBackupBtn")) {
-      const backup = await downloadFullBackupV1("triad-pre-replace-safety-backup");
+      const backup = await downloadFullBackupV1("budget-pre-replace-safety-backup");
       if (canUnlockReplaceAfterBackup({ backupOk: backup.ok, fullHistoryLoaded: state.fullHistoryLoaded })) {
         state.importState.safetyBackupDownloaded = true;
         showToast("Pre-replace safety backup downloaded", "ok");
@@ -2170,7 +2309,7 @@ function bindEvents() {
       return;
     }
     if (e.target.closest("#impDownloadErrCsvBtn") && state.importState.result?.failed?.length) {
-      triggerDownload("triad-import-errors.csv", buildErrorReportCSV(state.importState.result.failed), "text/csv;charset=utf-8");
+      triggerDownload("budget-import-errors.csv", buildErrorReportCSV(state.importState.result.failed), "text/csv;charset=utf-8");
       return;
     }
 
@@ -2325,6 +2464,27 @@ function bindEvents() {
     if (e.target.id === "reportCatSelect") {
       state.reportCategory = e.target.value;
       renderMain();
+      return;
+    }
+    if (e.target.id === "coreRangeSelect") {
+      state.coreRange = parseInt(e.target.value, 10) || 6;
+      renderMain();
+      return;
+    }
+    if (e.target.matches?.("[data-cat-type]")) {
+      const cat = state.category_data.find(c => c.id === e.target.dataset.catType);
+      if (!cat) return;
+      const sub = e.target.dataset.sub;
+      const prev = (cat.types && typeof cat.types === "object" && !Array.isArray(cat.types)) ? { ...cat.types } : {};
+      const types = { ...prev, [sub]: e.target.value };
+      try {
+        await api.update("category_data", cat.id, { types });
+        cat.types = types;
+        showToast(`${sub}: ${SPEND_TYPE_LABELS[e.target.value]}`, "ok");
+      } catch (err) {
+        e.target.value = spendType({ [cat.name]: prev }, cat.name, sub);
+        handleApiError(err, "Saving type failed");
+      }
       return;
     }
     if (e.target.id === "insCategory" && state.inspector?.kind === "transaction") {

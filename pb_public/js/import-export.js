@@ -1,15 +1,15 @@
-// Triad Budget Tracker — Import / Export System (Design Brief §7)
+// Budget Tracker — Import / Export System (Design Brief §7)
 // Pure logic (no DOM). Tested in test/import-export.test.js.
 
 import {
   toCents, fromCents, normalizeText, isValidISODate, isValidMonth,
   parseAmountToCents, parseRecurringFlag, toCSVField, toCSVNumberField,
-  safePersonColor, isValidPersonColor
-} from "./lib.js?v=2.0.1";
+  safePersonColor, isValidPersonColor, SPEND_TYPES
+} from "./lib.js?v=2.1.0";
 
 export const SCHEMA_VERSION = 1;
-export const APP_ID = "triad-budget-tracker";
-export const APP_VERSION = "2.0.0";
+export const APP_ID = "budget-tracker";
+export const APP_VERSION = "2.1.0";
 
 /** Import limits (Stage 5 hardening): refuse oversized files/rows before they exhaust memory. */
 export const MAX_IMPORT_BYTES = 10 * 1024 * 1024; // 10 MB
@@ -35,7 +35,7 @@ export const ALL_COLLECTIONS = [
 
 export const KNOWN_FIELDS = {
   people: new Set(["id", "created", "updated", "collectionId", "collectionName", "key", "label", "color"]),
-  category_data: new Set(["id", "created", "updated", "collectionId", "collectionName", "name", "subcategories"]),
+  category_data: new Set(["id", "created", "updated", "collectionId", "collectionName", "name", "subcategories", "types"]),
   income: new Set(["id", "created", "updated", "collectionId", "collectionName", "user", "date", "source", "amount"]),
   transactions: new Set(["id", "created", "updated", "collectionId", "collectionName", "user", "date", "category", "subcategory", "description", "amount", "recurring"]),
   standard_budgets: new Set(["id", "created", "updated", "collectionId", "collectionName", "user", "category", "amount"]),
@@ -244,7 +244,7 @@ export function detectImportFormat(filename = "", text = "") {
             return {
               kind: "unsupported_version",
               version: parsed.schema_version,
-              error: `Unsupported backup schema_version ${parsed.schema_version}. This version of Triad Budget Tracker supports up to schema_version ${SCHEMA_VERSION}.`
+              error: `Unsupported backup schema_version ${parsed.schema_version}. This version of Budget Tracker supports up to schema_version ${SCHEMA_VERSION}.`
             };
           }
           if (parsed.collections && typeof parsed.collections === "object") {
@@ -256,7 +256,7 @@ export function detectImportFormat(filename = "", text = "") {
           return { kind: "json_legacy", data: parsed };
         }
       }
-      return { kind: "invalid", error: "Unrecognized JSON structure (expected Triad v1 backup or legacy v1.1.0 budget_data.json)" };
+      return { kind: "invalid", error: "Unrecognized JSON structure (expected a v1 backup or legacy v1.1.0 budget_data.json)" };
     } catch (e) {
       return { kind: "invalid", error: `Invalid JSON: ${e.message}` };
     }
@@ -571,6 +571,15 @@ export function validateImport({
       if (!name) reasons.push("Missing category name");
       const subcategories = Array.isArray(raw.subcategories) ? raw.subcategories.map(String) : [];
       normalized = { name, subcategories };
+      // Core / nice-to-have types: keep only valid entries, so a restore doesn't lose them.
+      if (raw.types && typeof raw.types === "object" && !Array.isArray(raw.types)) {
+        const types = {};
+        for (const [sub, t] of Object.entries(raw.types)) {
+          if (SPEND_TYPES.includes(t)) types[String(sub)] = t;
+          else notes.push(`unknown type "${String(t).slice(0, 20)}" for "${String(sub).slice(0, 40)}" dropped`);
+        }
+        normalized.types = types;
+      }
     } else if (collection === "transactions") {
       const date = String(raw.date ?? "").trim();
       if (!isValidISODate(date)) reasons.push(`Invalid date "${date}" (expected YYYY-MM-DD)`);

@@ -1,6 +1,6 @@
-# Import & Export Guide — Triad Budget Tracker
+# Import & Export Guide — Budget Tracker
 
-Triad Budget Tracker supports full household JSON backups, scoped CSV exports, and a client-side dry-run importer with duplicate detection and destructive-action guards. All parsing and validation happen in your browser before anything is written to PocketBase.
+Budget Tracker supports full household JSON backups, scoped CSV exports, and a client-side dry-run importer with duplicate detection and destructive-action guards. All parsing and validation happen in your browser before anything is written to PocketBase.
 
 ---
 
@@ -12,7 +12,7 @@ Downloads a complete snapshot of **all 6 PocketBase collections** for the **enti
 ```json
 {
   "schema_version": 1,
-  "app": "triad-budget-tracker",
+  "app": "budget-tracker",
   "app_version": "2.0.0",
   "exported_at": "2026-12-28T15:46:00-05:00",
   "scope": "all",

@@ -1,4 +1,4 @@
-// 30-Shader Foundry Theme Engine for Triad Budget Tracker.
+// 30-Shader Foundry Theme Engine for Budget Tracker.
 // Consumes vendor/themes.json, defaults to "warmind", persists to localStorage.foundry_theme,
 // and honors ?theme=<key>. Strictly decouples semantic status colors (--ok/--warn/--bad)
 // so WCAG AA contrast holds on both dark shaders and light shaders (e.g. Chatterwhite).
@@ -70,7 +70,7 @@ export function applyShader(key, themes) {
   return chosenKey;
 }
 
-export async function loadShaders(url = "./vendor/themes.json?v=2.0.1") {
+export async function loadShaders(url = "./vendor/themes.json?v=2.1.0") {
   const res = await fetch(url, { cache: "no-store" });
   if (!res.ok) throw new Error(`Failed to load shaders: ${res.status}`);
   return res.json();

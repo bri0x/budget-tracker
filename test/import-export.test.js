@@ -37,7 +37,7 @@ describe("JSON v1 backup & round-trip (Brief §7.2)", () => {
     };
     const snap = buildBackupV1({ collections: withFuture });
     assert.equal(snap.schema_version, 1);
-    assert.equal(snap.app, "triad-budget-tracker");
+    assert.equal(snap.app, "budget-tracker");
     assert.equal(snap.scope, "all");
     assert.equal(snap.collections.transactions[0].autopay, true);
 
@@ -194,5 +194,31 @@ describe("Merge & Replace All safety guards (Brief §7.4)", () => {
   it("builds downloadable error report CSV", () => {
     const csv = buildErrorReportCSV([{ rowNum: 4, collection: "transactions", error: "500 boom", raw: { amount: 10 } }]);
     assert.match(csv, /^row_number,collection,error,raw_json\n4,transactions,500 boom,/);
+  });
+});
+
+describe("core / nice-to-have types survive a backup round-trip", () => {
+  it("keeps valid types and drops unknown ones", () => {
+    const withTypes = {
+      ...BASE_EXISTING,
+      category_data: [
+        { id: "c1", name: "Food", subcategories: ["Groceries", "Dining"], types: { Groceries: "core", Dining: "nice" } },
+        { id: "c2", name: "Bills", subcategories: ["Electric"], types: { Electric: "core", Internet: "bogus" } }
+      ]
+    };
+    const snap = buildBackupV1({ collections: withTypes });
+    assert.deepEqual(snap.collections.category_data[0].types, { Groceries: "core", Dining: "nice" });
+    const plan = validateImport({
+      filename: "backup.json",
+      text: JSON.stringify(snap),
+      existingData: { people: [], category_data: [], income: [], transactions: [], standard_budgets: [], monthly_budgets: [] }
+    });
+    assert.equal(plan.ok, true);
+    const food = plan.rows.find(r => r.collection === "category_data" && r.normalized?.name === "Food");
+    const bills = plan.rows.find(r => r.collection === "category_data" && r.normalized?.name === "Bills");
+    assert.deepEqual(food.normalized.types, { Groceries: "core", Dining: "nice" });
+    assert.deepEqual(bills.normalized.types, { Electric: "core" });
+    assert.ok(bills.notes.some(n => /unknown type "bogus"/.test(n)));
+    assert.equal(food.unknownFields.length, 0);
   });
 });
