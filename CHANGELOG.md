@@ -4,6 +4,12 @@ Notable changes to this project. The format is based on [Keep a Changelog](https
 
 ## [Unreleased]
 
+### Added
+- **Core vs Nice-to-have** report: each subcategory gets a type (Core, Nice-to-have, Separate or Transfer), set under *Manage Categories*. The report shows each person's core and nice-to-have spending by month, core as a % of spending (per person and household), and each person's share of household core costs next to their share of income. It always uses everyone's records, whichever user is selected.
+- **Transfer** type for money one person sends another (for example, a share of the mortgage). It counts as the sender's core cost and comes off the receiver's core and income, so household totals don't count it twice.
+- The report starts no earlier than the first month everyone has records, so a person who started tracking later isn't compared against empty months.
+- New `types` field on `category_data`, added by a migration. Restart PocketBase after updating. Until types are set, everything counts as nice-to-have.
+
 ## [1.1.0] - 2026-10-24
 
 ### Added

@@ -52,3 +52,7 @@ There's no build step and no npm dependencies. The browser loads the JS files di
 - **Localhost only, no login.** The collections' API rules are public. That keeps the app simple for one household on one machine, but it means the server must not be reachable from a network. See [Operations → Security](operations.md#security).
 - **Demo mode never touches PocketBase.** `?demo` swaps in the in-memory backend, so nothing a visitor does can reach real data.
 - **Migrations don't destroy data.** The starter-categories migration only runs on an empty `category_data` collection, and reverting it is a no-op.
+
+### Spending types
+
+`category_data.types` maps each subcategory to `core`, `nice`, `separate` or `transfer` (missing means `nice`). The math is `coreSplit()` in `lib.js` (tested in `test/core.test.js`). A transfer counts as the sender's core cost and is split evenly off the other people's core and income, which is exact for a two-person household. It assumes the receiver logs the money as income.
