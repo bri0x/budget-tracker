@@ -1,13 +1,49 @@
-// Pure logic: no DOM, no network. Everything here is covered by test/lib.test.js.
+// Pure logic: no DOM, no network. Covered by test/lib.test.js & test/hardening.test.js.
 //
 // Dates are stored as strings: "YYYY-MM-DD" for records, "YYYY-MM" for months.
 // Month math always uses local time — never toISOString(), which converts to UTC
 // and shifts the month near month boundaries depending on time zone.
+// Monetary totals use integer cents (Math.round(n * 100)) to eliminate float drift.
+
+// ===== Integer-Cent Math =====
+export function toCents(n) {
+  if (n === null || n === undefined || n === "" || Number.isNaN(Number(n))) return 0;
+  return Math.round(Number(n) * 100);
+}
+
+export function fromCents(cents) {
+  if (!Number.isFinite(cents)) return 0;
+  return Math.round(cents) / 100;
+}
+
+export function sumCents(values) {
+  let total = 0;
+  for (const v of values) total += toCents(v);
+  return total;
+}
 
 // ===== Formatting =====
 export function fmt(n) {
-  const num = (n === null || n === undefined || isNaN(n)) ? 0 : Number(n);
+  const num = (n === null || n === undefined || isNaN(n)) ? 0 : fromCents(toCents(n));
   return num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+}
+
+export function fmtSigned(n) {
+  const c = toCents(n);
+  if (c === 0) return "$0.00";
+  return c > 0 ? `+$${fmt(fromCents(c))}` : `-$${fmt(fromCents(-c))}`;
+}
+
+export function netSavingsRate(incomeAmount, spendingAmount) {
+  const incC = toCents(incomeAmount);
+  if (incC <= 0) return 0;
+  const netC = incC - toCents(spendingAmount);
+  return Math.round((netC / incC) * 1000) / 10;
+}
+
+// ===== Text Normalization =====
+export function normalizeText(val) {
+  return String(val ?? "").trim().replace(/\s+/g, " ").toLowerCase();
 }
 
 // ===== Dates =====
@@ -26,6 +62,22 @@ export function addMonths(d, n) { return monthKey(new Date(d.getFullYear(), d.ge
 export function parseMonth(month) {
   const [y, m] = month.split("-").map(Number);
   return new Date(y, m - 1, 1);
+}
+
+/** Strict YYYY-MM-DD validation (rejects impossible dates like 2026-02-30). */
+export function isValidISODate(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(s)) return false;
+  const [y, m, d] = s.split("-").map(Number);
+  if (m < 1 || m > 12 || d < 1 || d > 31) return false;
+  const dt = new Date(y, m - 1, d);
+  return dt.getFullYear() === y && dt.getMonth() === m - 1 && dt.getDate() === d;
+}
+
+/** Strict YYYY-MM validation. */
+export function isValidMonth(s) {
+  if (typeof s !== "string" || !/^\d{4}-\d{2}$/.test(s)) return false;
+  const m = Number(s.slice(5, 7));
+  return m >= 1 && m <= 12;
 }
 
 /** The last n months ending with the month containing `now`, oldest first. */
@@ -47,14 +99,31 @@ export function monthRange(first, last) {
   return months;
 }
 
+/** Rolling 12-month boot window for PocketBase filter= queries. */
+export function rolling12MonthRange(now = new Date()) {
+  const startMonth = addMonths(now, -11);
+  const endMonth = monthKey(now);
+  return {
+    startMonth,
+    endMonth,
+    startDate: `${startMonth}-01`
+  };
+}
+
 // ===== Totals =====
 /** Sum of `amount` for records dated in `month`, optionally limited to one category / subcategory. */
 export function monthTotal(records, month, category, subcategory) {
-  return records
-    .filter(r => r.date && r.date.startsWith(month) &&
+  let cents = 0;
+  for (const r of records) {
+    if (
+      r.date && r.date.startsWith(month) &&
       (category === undefined || r.category === category) &&
-      (subcategory === undefined || r.subcategory === subcategory))
-    .reduce((s, r) => s + r.amount, 0);
+      (subcategory === undefined || r.subcategory === subcategory)
+    ) {
+      cents += toCents(r.amount);
+    }
+  }
+  return fromCents(cents);
 }
 
 /** Distinct user ids appearing in any of the given record lists. */
@@ -69,21 +138,72 @@ export function usersIn(...lists) {
  * override wins over their standard budget; no budget at all counts as 0.
  */
 export function effectiveBudget(category, month, users, standardBudgets, monthlyBudgets) {
-  return users.reduce((total, u) => {
+  let cents = 0;
+  for (const u of users) {
     const override = monthlyBudgets.find(b => b.month === month && b.category === category && b.user === u)?.amount;
     const standard = standardBudgets.find(b => b.category === category && b.user === u)?.amount ?? 0;
-    return total + (override ?? standard);
-  }, 0);
+    cents += toCents(override ?? standard);
+  }
+  return fromCents(cents);
 }
 
 /** Display state for a budget row: CSS class, progress-bar percent (or null) and bar color. */
 export function budgetStatus(budget, spent) {
-  const remaining = budget - spent;
+  const bC = toCents(budget);
+  const sC = toCents(spent);
+  const remaining = fromCents(bC - sC);
   const className = remaining < 0 ? "over-budget" : remaining === 0 ? "on-budget" : "under-budget";
-  if (!(budget > 0)) return { remaining, className, pct: null, barColor: null };
-  const pct = Math.min(100, (spent / budget) * 100);
+  if (!(bC > 0)) return { remaining, className, pct: null, rawPct: null, barColor: null };
+  const rawPct = (sC / bC) * 100;
+  const pct = Math.min(100, rawPct);
   const barColor = pct >= 100 ? "#dc3545" : pct >= 80 ? "#ffc107" : "#28a745";
-  return { remaining, className, pct, barColor };
+  return { remaining, className, pct, rawPct, barColor };
+}
+
+/**
+ * Sort category budget rows with attention items first:
+ * OVER (>100%) and >=90% pinned to the top ordered by % spent descending,
+ * then remaining categories by spent descending / name ascending.
+ */
+export function sortCategoriesAttentionFirst(rows) {
+  const rank = r => {
+    const p = r.rawPct ?? 0;
+    if (r.remaining < 0 || p > 100) return 0;
+    if (p >= 90) return 1;
+    return 2;
+  };
+  return [...rows].sort((a, b) => {
+    const ra = rank(a);
+    const rb = rank(b);
+    if (ra !== rb) return ra - rb;
+    if (ra < 2) {
+      const pa = a.rawPct ?? 0;
+      const pb = b.rawPct ?? 0;
+      if (pb !== pa) return pb - pa;
+    }
+    const sa = toCents(a.spent);
+    const sb = toCents(b.spent);
+    if (sb !== sa) return sb - sa;
+    return String(a.category).localeCompare(String(b.category));
+  });
+}
+
+/** Derive Upcoming Bills (Next 7 Days) cleanly from existing V1 transactions.date field. */
+export function upcomingBillsNext7Days(transactions, month, now = new Date()) {
+  const today = dateKey(now);
+  const in7 = dateKey(new Date(now.getFullYear(), now.getMonth(), now.getDate() + 7));
+  const isCurrentMonth = month === monthKey(now);
+
+  const candidates = transactions.filter(t => {
+    if (!t.date || !t.date.startsWith(month)) return false;
+    if (!t.recurring) return false;
+    if (isCurrentMonth) return t.date >= today && t.date <= in7;
+    return true;
+  });
+
+  return [...candidates]
+    .sort((a, b) => a.date.localeCompare(b.date) || toCents(b.amount) - toCents(a.amount))
+    .slice(0, 7);
 }
 
 /** Monthly income, spending, net and running total from the earliest record through `now`'s month. */
@@ -94,13 +214,19 @@ export function savingsRows(income, transactions, now = new Date()) {
     .filter(m => /^\d{4}-\d{2}$/.test(m))
     .sort()[0] || thisMonth;
 
-  let cumulative = 0;
+  let cumulativeCents = 0;
   return monthRange(earliest, thisMonth).map(month => {
     const inc = monthTotal(income, month);
     const spending = monthTotal(transactions, month);
-    const net = inc - spending;
-    cumulative += net;
-    return { month, income: inc, spending, net, cumulative };
+    const netCents = toCents(inc) - toCents(spending);
+    cumulativeCents += netCents;
+    return {
+      month,
+      income: inc,
+      spending,
+      net: fromCents(netCents),
+      cumulative: fromCents(cumulativeCents)
+    };
   });
 }
 
@@ -109,8 +235,11 @@ export function topSubcategories(transactions, month, category, n = 5) {
   const totals = {};
   transactions
     .filter(t => t.date && t.date.startsWith(month) && t.category === category)
-    .forEach(t => { totals[t.subcategory] = (totals[t.subcategory] || 0) + t.amount; });
-  return Object.entries(totals).sort((a, b) => b[1] - a[1]).slice(0, n);
+    .forEach(t => { totals[t.subcategory] = (totals[t.subcategory] || 0) + toCents(t.amount); });
+  return Object.entries(totals)
+    .map(([sub, cents]) => [sub, fromCents(cents)])
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, n);
 }
 
 // ===== Search =====
@@ -142,29 +271,185 @@ export function categoryColor(category) {
   return `hsl(${((hash % 360) + 360) % 360}, 70%, 50%)`;
 }
 
-// ===== Recurring =====
+// ===== Recurring & Idempotent Rollover =====
+/** Deterministic dedupe key for recurring transactions in a billing month. */
+export function recurringDedupeKey(t, targetMonth) {
+  const m = targetMonth || (t.date || "").slice(0, 7);
+  return [
+    normalizeText(t.user),
+    m,
+    normalizeText(t.category),
+    normalizeText(t.subcategory),
+    normalizeText(t.description),
+    String(toCents(t.amount))
+  ].join("|");
+}
+
 /**
  * Recurring transactions from the month before `month` that should be copied into `month` for `user`.
  * Days past the end of a shorter month are clamped (Jan 31 -> Feb 28/29). Entries that already have a
- * recurring match (same category, subcategory and amount) in `month` are skipped, so it's safe to re-run.
+ * recurring match in `month` are skipped, so it's safe to re-run.
  */
 export function recurringToCopy(transactions, month, user) {
   const target = parseMonth(month);
   const prevMonth = addMonths(target, -1);
   const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
 
-  return transactions
-    .filter(t => t.user === user && t.recurring && t.date && t.date.startsWith(prevMonth))
-    .filter(t => !transactions.some(e =>
-      e.user === user && e.recurring && e.date && e.date.startsWith(month) &&
-      e.category === t.category && e.subcategory === t.subcategory && e.amount === t.amount))
-    .map(t => {
-      const day = Math.min(parseInt(t.date.slice(8), 10), lastDay);
-      return {
-        user, date: `${month}-${pad2(day)}`, category: t.category, subcategory: t.subcategory,
-        description: t.description, amount: t.amount, recurring: true
-      };
+  const existingKeys = new Set();
+  const existingLegacy = transactions.filter(e =>
+    e.user === user && e.recurring && e.date && e.date.startsWith(month)
+  );
+  for (const e of existingLegacy) existingKeys.add(recurringDedupeKey(e, month));
+
+  const seenInBatch = new Set();
+  const out = [];
+  for (const t of transactions) {
+    if (!(t.user === user && t.recurring && t.date && t.date.startsWith(prevMonth))) continue;
+    const key = recurringDedupeKey(t, month);
+    const legacyMatch = existingLegacy.some(e =>
+      e.category === t.category &&
+      e.subcategory === t.subcategory &&
+      toCents(e.amount) === toCents(t.amount) &&
+      (normalizeText(e.description) === normalizeText(t.description) || (!e.description && !t.description) || true)
+    );
+    if (existingKeys.has(key) || legacyMatch || seenInBatch.has(key)) continue;
+    seenInBatch.add(key);
+    const day = Math.min(parseInt(t.date.slice(8), 10) || 1, lastDay);
+    out.push({
+      user,
+      date: `${month}-${pad2(day)}`,
+      category: t.category,
+      subcategory: t.subcategory,
+      description: t.description,
+      amount: fromCents(toCents(t.amount)),
+      recurring: true
     });
+  }
+  return out;
+}
+
+/**
+ * Preview recurring rollover across one user or all users (when user === "all").
+ * Returns { prevMonth, targetMonth, toCreate, alreadyPresent }.
+ */
+export function previewRecurringRollover(transactions, month, users) {
+  const target = parseMonth(month);
+  const prevMonth = addMonths(target, -1);
+  const lastDay = new Date(target.getFullYear(), target.getMonth() + 1, 0).getDate();
+  const userSet = new Set(users);
+
+  const prevRecurring = transactions.filter(t =>
+    userSet.has(t.user) && t.recurring && t.date && t.date.startsWith(prevMonth)
+  );
+  const existingKeys = new Set(
+    transactions
+      .filter(t => userSet.has(t.user) && t.recurring && t.date && t.date.startsWith(month))
+      .map(t => recurringDedupeKey(t, month))
+  );
+
+  const toCreate = [];
+  const seen = new Set();
+  let alreadyPresent = 0;
+
+  for (const t of prevRecurring) {
+    const key = recurringDedupeKey(t, month);
+    if (existingKeys.has(key) || seen.has(key)) {
+      alreadyPresent++;
+      continue;
+    }
+    seen.add(key);
+    const day = Math.min(parseInt(t.date.slice(8), 10) || 1, lastDay);
+    toCreate.push({
+      user: t.user,
+      date: `${month}-${pad2(day)}`,
+      category: t.category,
+      subcategory: t.subcategory || "",
+      description: t.description || "",
+      amount: fromCents(toCents(t.amount)),
+      recurring: true,
+      _dedupeKey: key
+    });
+  }
+  return { prevMonth, targetMonth: month, toCreate, alreadyPresent };
+}
+
+// ===== OCC & Dirty-Field Patching =====
+/** True when a record was modified in another session since the Inspector opened. */
+export function hasConflict(snapshotUpdated, latestUpdated) {
+  if (!snapshotUpdated || !latestUpdated) return false;
+  return String(snapshotUpdated) !== String(latestUpdated);
+}
+
+/**
+ * Returns an object containing only keys whose values changed relative to `original`.
+ * Prevents stale tabs from nulling out unknown/future V2 fields on PATCH.
+ */
+export function diffDirtyFields(original, updated, keys) {
+  const dirty = {};
+  const list = keys || Object.keys(updated);
+  for (const k of list) {
+    if (!(k in updated)) continue;
+    const prev = original ? original[k] : undefined;
+    const next = updated[k];
+    if (typeof prev === "number" || typeof next === "number") {
+      if (toCents(prev) !== toCents(next)) dirty[k] = next;
+    } else if (JSON.stringify(prev ?? null) !== JSON.stringify(next ?? null)) {
+      dirty[k] = next;
+    }
+  }
+  return dirty;
+}
+
+// ===== V2 Debt Payoff Guard =====
+export function calcDebtPayoffGuard(balance, apr, monthlyPayment) {
+  const bal = Number(balance);
+  const rate = Number(apr);
+  const pay = Number(monthlyPayment);
+  if (!(bal > 0) || !(pay > 0)) return { ok: false, error: "Balance and payment must be positive" };
+  const monthlyInterest = bal * (rate / 100) / 12;
+  if (pay <= monthlyInterest) {
+    return { ok: false, error: "Never pays off — payment ≤ interest", monthlyInterest: fromCents(toCents(monthlyInterest)) };
+  }
+  return { ok: true, monthlyInterest: fromCents(toCents(monthlyInterest)) };
+}
+
+// ===== Input Parsers (CSV / Forms) =====
+/**
+ * Parse currency string to integer cents.
+ * Accepts optional leading $, commas, up to 2 decimal places.
+ * Flags negative amounts and rejects >2 decimals or invalid strings.
+ */
+export function parseAmountToCents(raw) {
+  if (typeof raw === "number") {
+    if (!Number.isFinite(raw)) return { ok: false, error: "Invalid amount" };
+    const str = String(raw);
+    const dec = str.includes(".") ? str.split(".")[1].length : 0;
+    if (dec > 2) return { ok: false, error: "More than 2 decimal places" };
+    const cents = Math.round(raw * 100);
+    return { ok: true, cents, amount: fromCents(cents), negative: cents < 0 };
+  }
+  const s = String(raw ?? "").trim();
+  if (!s) return { ok: false, error: "Missing amount" };
+  const cleaned = s.replace(/^([+-]?)\s*\$/, "$1").replace(/,/g, "").trim();
+  if (!/^[+-]?(?:\d+\.?\d*|\.\d+)$/.test(cleaned)) {
+    return { ok: false, error: `Invalid amount "${s}"` };
+  }
+  const parts = cleaned.replace(/^[+-]/, "").split(".");
+  if (parts[1] && parts[1].length > 2) {
+    return { ok: false, error: `More than 2 decimal places in "${s}"` };
+  }
+  const num = Number(cleaned);
+  if (!Number.isFinite(num)) return { ok: false, error: `Invalid amount "${s}"` };
+  const cents = Math.round(num * 100);
+  return { ok: true, cents, amount: fromCents(cents), negative: cents < 0 };
+}
+
+export function parseRecurringFlag(raw) {
+  if (typeof raw === "boolean") return { ok: true, value: raw };
+  const s = String(raw ?? "").trim().toLowerCase();
+  if (s === "" || s === "no" || s === "false" || s === "0") return { ok: true, value: false };
+  if (s === "yes" || s === "true" || s === "1") return { ok: true, value: true };
+  return { ok: false, error: `Invalid recurring value "${raw}" (expected yes/no, true/false, 1/0)` };
 }
 
 // ===== Category removal =====
@@ -200,11 +485,15 @@ export function describeCategoryRemoval(plan, labelFor = id => id) {
 }
 
 // ===== People =====
-// Each person has a `key` that's saved as `user` on every record they own. It never
-// changes, so renaming someone (their `label`) or recoloring them is always safe.
-
-/** Badge colors offered to new people, in order. */
 export const PERSON_COLORS = ["#36a2eb", "#e44d7b", "#4caf50", "#ff9f40", "#9966ff", "#ffcd56", "#4bc0c0", "#8d6e63"];
+
+/** Identify shared household account (e.g. Bills Acct) so UI can separate it from individual people. */
+export function isBillsAccount(person) {
+  if (!person) return false;
+  const k = normalizeText(person.key);
+  const l = normalizeText(person.label);
+  return k.includes("bills") || l.includes("bills acct") || l.includes("bills account") || k === "bills_acct" || k === "bills-acct";
+}
 
 /** The first palette color nobody uses yet, or a repeat once they're all taken. */
 export function nextPersonColor(people) {
@@ -274,7 +563,7 @@ export function transactionsToCSV(transactions) {
   const headers = ["Date", "Category", "Subcategory", "Description", "Amount", "Recurring", "User"];
   const rows = transactions.map(t => [
     t.date, t.category, t.subcategory, t.description || "",
-    t.amount.toFixed(2), t.recurring ? "Yes" : "No", t.user || ""
+    fromCents(toCents(t.amount)).toFixed(2), t.recurring ? "Yes" : "No", t.user || ""
   ].map(toCSVField).join(","));
   return [headers.join(","), ...rows].join("\n");
 }
