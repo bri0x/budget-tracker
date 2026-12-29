@@ -19,6 +19,7 @@ pb_public/config.js
 # --- Data exports / backups ---
 budget_data*.json
 transactions*.csv
+!pb_public/templates/transactions-template.csv
 *.db
 *.db-shm
 *.db-wal
@@ -37,3 +38,4 @@ transactions*.csv
 .DS_Store
 Thumbs.db
 desktop.ini
+.verify-screenshots/
