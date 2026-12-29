@@ -1,6 +1,6 @@
 # Architecture
 
-Budget Tracker is a static web page that talks to [PocketBase](https://pocketbase.io), a single-binary backend with an embedded SQLite database. PocketBase also serves the page, so you run one process and open one URL.
+Hearth is a static web page that talks to [PocketBase](https://pocketbase.io), a single-binary backend with an embedded SQLite database. PocketBase also serves the page, so you run one process and open one URL.
 
 ```mermaid
 flowchart LR

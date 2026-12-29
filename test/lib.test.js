@@ -2,7 +2,7 @@ import { test, describe } from "node:test";
 import assert from "node:assert/strict";
 import {
   fmt, monthKey, dateKey, addMonths, parseMonth, monthSeq, monthRange, monthTotal, usersIn,
-  effectiveBudget, budgetStatus, savingsRows, topSubcategories, txMatchesFilter, categoryColor,
+  effectiveBudget, budgetStatus, fmtBudgetDelta, savingsRows, topSubcategories, txMatchesFilter, categoryColor,
   recurringToCopy, categoryRemovalPlan, describeCategoryRemoval, toCSVField, transactionsToCSV,
   PERSON_COLORS, nextPersonColor, newPersonKey, peopleToSeed, personRemovalPlan, describePersonRemoval
 } from "../pb_public/js/lib.js";
@@ -255,5 +255,17 @@ describe("CSV export", () => {
   test("header plus one row per transaction", () => {
     const csv = transactionsToCSV([tx("2026-03-01", 12.5, { description: "Milk, eggs", recurring: true })]);
     assert.equal(csv, 'Date,Category,Subcategory,Description,Amount,Recurring,User\n2026-03-01,Food,Groceries,"Milk, eggs",12.50,Yes,a');
+  });
+});
+
+describe("fmtBudgetDelta", () => {
+  test("over-budget label matches design brief wording", () => {
+    assert.equal(fmtBudgetDelta(-143), "-$143 over");
+    assert.equal(fmtBudgetDelta(-12.5), "-$12.50 over");
+  });
+  test("under-budget label uses lowercase left and drops whole-dollar cents", () => {
+    assert.equal(fmtBudgetDelta(50), "+$50 left");
+    assert.equal(fmtBudgetDelta(1194.5), "+$1,194.50 left");
+    assert.equal(fmtBudgetDelta(0), "+$0 left");
   });
 });

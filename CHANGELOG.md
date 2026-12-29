@@ -2,7 +2,31 @@
 
 Notable changes to this project. The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and versions follow [Semantic Versioning](https://semver.org/).
 
-## [Unreleased]
+## [2.1.0] - 2026-12-28
+
+A redesign by Zak Cook (originally #3), brought up to date with 1.2's core vs nice-to-have report.
+
+### Added
+- **New layout:** 6 tabs (Overview, Ledger, Income, Budgets, Reports, Settings) in place of one long page, a mobile bottom bar, and 30 color themes (`WARMIND` by default).
+- **Slide-over editor** for any record, including from the household view, with *Save & Add Another* (`Ctrl/⌘+Enter`) and a two-step delete.
+- **Edit conflicts:** if someone else changed a record while you were editing it, you're asked whether to reload theirs or keep yours. Only the fields you changed are saved.
+- **Import / Export:** full-household JSON backups, CSV exports, and an importer that checks everything before saving, skips duplicates, and guards *Replace All* with a safety backup. Imports keep the core / nice-to-have types. See `docs/IMPORT-EXPORT.md`.
+- **Offline handling:** requests time out instead of hanging, and an `OFFLINE · READ-ONLY` banner shows when the server can't be reached.
+- The **Core vs Nice-to-have** report and the type picker now live in the Reports and Settings tabs.
+- New migration adding `created` and `updated` timestamps to every collection (needed for edit-conflict checks). Restart PocketBase after updating.
+
+### Fixed
+- In the all-people view, money one person sends another (a Transfer-type subcategory) was counted twice: as the sender's spending and as the receiver's income. Household totals, budgets, the cashflow chart and the savings tracker now leave it out of both. Left over is unchanged. Each person's own view still shows it, and it's still listed in the Ledger.
+
+### Changed
+- The app is now called **Hearth**. Download names start with `hearth-`.
+- Money math uses whole cents, so totals don't drift. Amounts are still stored in dollars.
+- On startup the app loads the last 12 months; older history loads when you go back further.
+- Chart.js 4.5.1 and the fonts are bundled, so the app makes no outside requests. Font licenses are in `pb_public/vendor/fonts/`.
+- A Content-Security-Policy limits the page to its own server.
+- CSV exports neutralize spreadsheet formulas (cells starting with `=`, `+`, `-`, `@`).
+
+## [1.2.0] - 2026-12-28
 
 ### Added
 - **Core vs Nice-to-have** report: each subcategory gets a type (Core, Nice-to-have, Separate or Transfer), set under *Manage Categories*. The report shows each person's core and nice-to-have spending by month, core as a % of spending (per person and household), and each person's share of household core costs next to their share of income. It always uses everyone's records, whichever user is selected.

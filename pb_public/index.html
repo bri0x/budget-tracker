@@ -1,282 +1,101 @@
 <!DOCTYPE html>
-<html lang="en">
+<html lang="en" data-theme="warmind" data-theme-mode="dark">
 <head>
   <meta charset="UTF-8" />
-  <meta name="viewport" content="width=device-width, initial-scale=1" />
-  <title>Budget Tracker</title>
-  <link rel="stylesheet" href="css/app.css" />
+  <meta http-equiv="Content-Security-Policy" content="default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; object-src 'none'" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta http-equiv="Cache-Control" content="no-cache, no-store, must-revalidate" />
+  <title>Hearth</title>
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 44 44'%3E%3Cpath d='M22 2 42 22 22 42 2 22Z' fill='%2308090C' stroke='%23FF7A2F' stroke-width='3'/%3E%3Cpath d='M22 14 30 22 22 30 14 22Z' fill='%23FF7A2F'/%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="./css/app.css?v=2.1.0" />
 </head>
 <body>
-  <div id="demoBanner" class="demo-banner" hidden>
-    <strong>Demo mode:</strong> a made-up household. Changes aren't saved; reload to reset.
-    <a href="./">Open the real app</a>
-  </div>
-  <header>
-    <h1>Budget & Transaction Tracker</h1>
-    <div style="display:flex;align-items:center;gap:12px;">
-      <label for="activeUserSelect" style="min-width:auto;margin:0;">User:</label>
-      <select id="activeUserSelect"></select>
-      <button id="darkModeToggle" class="btn">🌙 Toggle Dark Mode</button>
+  <header class="masthead">
+    <div class="brand">
+      <svg class="brand-emblem" viewBox="0 0 44 44" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true">
+        <path d="M22 2 42 22 22 42 2 22Z" fill="var(--ground)" stroke="var(--accent)" stroke-width="2.2" />
+        <path d="M22 10 34 22 22 34 10 22Z" stroke="var(--ink)" stroke-width="1.6" />
+        <path d="M22 17 27 22 22 27 17 22Z" fill="var(--accent)" />
+      </svg>
+      <div>
+        <div class="brand-title">HEARTH</div>
+        <div class="brand-sub" id="brandSub">HOUSEHOLD FINANCES · POCKETBASE</div>
+      </div>
+    </div>
+
+    <nav class="nav" id="desktopNav" aria-label="Primary">
+      <button class="nav-item active" data-tab="overview">OVERVIEW</button>
+      <button class="nav-item" data-tab="ledger">LEDGER</button>
+      <button class="nav-item" data-tab="income">INCOME</button>
+      <button class="nav-item" data-tab="budgets">BUDGETS</button>
+      <button class="nav-item" data-tab="reports">REPORTS</button>
+      <button class="nav-item" data-tab="settings">SETTINGS</button>
+    </nav>
+
+    <div class="head-right">
+      <div class="ctrl-pill" title="Active billing month">
+        <button class="month-step" id="prevMonthBtn" aria-label="Previous month">&lsaquo;</button>
+        <input type="month" id="monthPicker" aria-label="Select month" />
+        <button class="month-step" id="nextMonthBtn" aria-label="Next month">&rsaquo;</button>
+      </div>
+
+      <div class="shader-wrap">
+        <button class="ctrl-pill" id="shaderBtn" aria-haspopup="listbox" aria-expanded="false" title="Switch shader">
+          <span class="swatch-d"></span>
+          <span class="shader-label-text" id="shaderBtnLabel">WARMIND</span>
+          <span>&#9662;</span>
+        </button>
+        <div class="shader-menu hidden" id="shaderMenu" role="listbox" aria-label="Foundry Shaders"></div>
+      </div>
     </div>
   </header>
 
-  <!-- Summary -->
-  <div class="summary">
-    <div>
-      <div><strong>Income</strong></div>
-      <div class="amount">$<span id="summaryIncome">0.00</span></div>
-    </div>
-    <div>
-      <div><strong>Spending</strong></div>
-      <div class="amount">$<span id="summarySpending">0.00</span></div>
-    </div>
-    <div>
-      <div><strong>Balance</strong></div>
-      <div class="amount" id="summaryBalanceAmount">$0.00</div>
+  <div class="status-banner offline hidden" id="offlineBanner" role="alert">
+    <span id="offlineBannerText">OFFLINE · READ-ONLY</span>
+    <button class="btn sm" id="retrySyncBtn">RETRY SYNC</button>
+  </div>
+
+  <div class="status-banner demo hidden" id="demoBanner">
+    <span>DEMO MODE — In-memory sample household. Changes and imports stay local and reset on reload.</span>
+    <a class="btn sm" href="./">EXIT DEMO</a>
+  </div>
+
+  <div class="status-banner rollover hidden" id="rolloverBanner">
+    <span id="rolloverBannerText">Recurring bills ready to copy</span>
+    <div style="display:flex;gap:8px;align-items:center;">
+      <button class="btn sm primary" id="openRolloverBtn">PREVIEW &amp; CONFIRM</button>
+      <button class="btn sm" id="dismissRolloverBtn">DISMISS</button>
     </div>
   </div>
 
-  <!-- Month Selector -->
-  <div class="form-row">
-    <label for="monthSelector">View Month:</label>
-    <input type="month" id="monthSelector">
-    <span class="note muted">Tables & charts filter to this month where applicable.</span>
+  <div class="scopebar">
+    <div class="scope-pills" id="scopePills" aria-label="Household scope"></div>
+    <div class="scope-right">
+      <div class="scope-notice hidden" id="scopeNotice">Personal view only · Shared Bills Acct excluded</div>
+      <div class="sync-pill hidden" id="syncPill"></div>
+      <button class="btn primary" id="addPrimaryBtn">+ ADD TRANSACTION</button>
+    </div>
   </div>
 
-  <!-- Transactions -->
-  <section class="section">
-    <div class="card">
-      <h2>Transactions</h2>
-      <div class="note">Double-click a cell to edit. Top row adds inline. Mark as Recurring, then use "Apply Recurring" to copy last month's recurring entries.</div>
-      <div class="form-row" style="margin: 8px 0;">
-        <input type="text" id="txSearch" placeholder="Search by description, category, date…" style="flex:1; min-width:200px;">
-        <button id="applyRecurringBtn" class="btn btn-secondary">Apply Recurring</button>
-      </div>
-      <table>
-        <thead>
-          <tr><th>Date</th><th>Category</th><th>Subcategory</th><th>Description</th><th>Amount</th><th>Recurring</th><th>Actions</th></tr>
-        </thead>
-        <tbody id="transactionTableBody"></tbody>
-      </table>
+  <main class="main" id="appMain"></main>
+
+  <nav class="mobile-nav" id="mobileNav" aria-label="Mobile Navigation">
+    <button class="mnav-btn active" data-tab="overview"><span>OVERVIEW</span></button>
+    <button class="mnav-btn" data-tab="ledger"><span>LEDGER</span></button>
+    <div class="mnav-fab-wrap">
+      <button class="mnav-fab" id="mobileFabBtn" aria-label="Add transaction"><span>+</span></button>
     </div>
-  </section>
+    <button class="mnav-btn" data-tab="budgets"><span>BUDGETS</span></button>
+    <button class="mnav-btn" data-tab="settings"><span>MORE</span></button>
+  </nav>
 
-  <!-- Income -->
-  <section class="section">
-    <div class="card">
-      <h2>Income</h2>
-      <div class="note">Double-click a cell to edit. Top row adds inline.</div>
-      <table>
-        <thead>
-          <tr><th>Date</th><th>Source</th><th>Amount</th><th>Actions</th></tr>
-        </thead>
-        <tbody id="incomeTableBody"></tbody>
-      </table>
-    </div>
-  </section>
+  <div class="drawer-backdrop hidden" id="inspectorBackdrop"></div>
+  <div class="modal-backdrop hidden" id="modalBackdrop"></div>
+  <div class="toast hidden" id="toastEl" role="status" aria-live="polite"></div>
 
-  <!-- Budgets -->
-  <section class="section">
-    <div class="card">
-      <h2>Budgets</h2>
-      <div class="form-row">
-        <label>Standard Budget (Category):</label>
-        <select id="standardCategorySelect"></select>
-        <input type="number" id="standardBudgetAmount" placeholder="Amount">
-        <button id="addStandardBudgetBtn" class="btn">Save</button>
-        <span class="note">Standard budgets apply where there's no monthly override.</span>
-      </div>
-
-      <h3>Monthly Budgets (Inline Editable)</h3>
-      <div class="note">Edit "Budget" to set an override for the selected month. "Spent" & "Remaining" are calculated.</div>
-      <table>
-        <thead>
-          <tr><th>Category</th><th>Budget</th><th>Spent</th><th>Remaining</th><th>Actions</th></tr>
-        </thead>
-        <tbody id="budgetTableBody"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Charts -->
-  <section class="section">
-    <div class="card">
-      <h2>Charts</h2>
-      <div class="chart-grid">
-        <div>
-          <canvas id="budgetChart"></canvas>
-        </div>
-        <div>
-          <canvas id="spendingPieChart"></canvas>
-        </div>
-        <div>
-          <canvas id="incomeVsSpendingChart"></canvas>
-        </div>
-        <div class="line-chart">
-          <h3>Spending, Income, Savings (Last 6 Months)</h3>
-          <canvas id="spendingLineChart"></canvas>
-        </div>
-      </div>
-    </div>
-  </section>
-
-  <!-- Savings Tracker -->
-  <section class="section">
-    <div class="card">
-      <h2>Savings Tracker</h2>
-      <table>
-        <thead>
-          <tr>
-            <th>Month</th>
-            <th>Income</th>
-            <th>Spending</th>
-            <th>Net Savings</th>
-            <th>Cumulative Savings</th>
-          </tr>
-        </thead>
-        <tbody id="savingsTableBody"></tbody>
-      </table>
-      <canvas id="savingsChart"></canvas>
-    </div>
-  </section>
-
-  <!-- Category Breakdown Reports -->
-  <section class="section">
-    <div class="card">
-      <h2>Category Breakdown Reports</h2>
-      <div class="form-row">
-        <label>Time Range:</label>
-        <select id="reportRange">
-          <option value="3">Last 3 months</option>
-          <option value="6" selected>Last 6 months</option>
-          <option value="12">Last 12 months</option>
-        </select>
-        <label>Focus Category:</label>
-        <select id="reportCategory"></select>
-      </div>
-
-      <div class="grid-2">
-        <div>
-          <canvas id="categoryTotalsChart"></canvas>
-        </div>
-        <div>
-          <canvas id="subcategoryTrendChart"></canvas>
-        </div>
-      </div>
-
-      <h3>Top 5 Subcategories (This Month)</h3>
-      <table>
-        <thead>
-          <tr><th>Subcategory</th><th>Spent</th></tr>
-        </thead>
-        <tbody id="topSubcategoriesTableBody"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Core vs Nice-to-have -->
-  <section class="section">
-    <div class="card">
-      <h2>Core vs Nice-to-have</h2>
-      <div class="note">Uses everyone's records, whichever user is selected. Set each subcategory's type under <em>Manage Categories</em>. A transfer (money one person sends another) counts as the sender's core cost and comes off the receiver's.</div>
-      <div class="form-row">
-        <label>Time Range:</label>
-        <select id="coreRange">
-          <option value="3">Last 3 months</option>
-          <option value="6" selected>Last 6 months</option>
-          <option value="12">Last 12 months</option>
-        </select>
-        <span class="note muted">Ends at the month selected at the top. Starts no earlier than the first month everyone has records.</span>
-      </div>
-      <div class="chart-grid">
-        <div class="line-chart">
-          <h3>Core and nice-to-have spending by person</h3>
-          <canvas id="coreNiceChart"></canvas>
-        </div>
-        <div>
-          <h3>Core as % of spending</h3>
-          <canvas id="corePctChart"></canvas>
-        </div>
-        <div>
-          <h3>Share of household core costs</h3>
-          <canvas id="coreShareChart"></canvas>
-        </div>
-      </div>
-      <h3 id="coreTableTitle">This month</h3>
-      <table>
-        <thead>
-          <tr><th>Person</th><th>Income</th><th>Core</th><th>Nice-to-have</th><th>Separate</th><th>Core % of spending</th><th>Share of core</th><th>Share of income</th></tr>
-        </thead>
-        <tbody id="coreTableBody"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Manage Users -->
-  <section class="section">
-    <div class="card">
-      <h2>Manage Users</h2>
-      <div class="note">Top row adds a person. Double-click a name to rename it; click a color to change it. Removing someone deletes all of their records.</div>
-      <table>
-        <thead>
-          <tr><th style="width:70px;">Color</th><th>Name</th><th style="width:110px;">Actions</th></tr>
-        </thead>
-        <tbody id="userTableBody"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Manage Categories -->
-  <section class="section">
-    <div class="card">
-      <h2>Manage Categories</h2>
-      <div class="form-row">
-        <input type="text" id="newCategoryName" placeholder="New Category">
-        <button id="addCategoryBtn" class="btn">Add Category</button>
-      </div>
-      <div class="form-row">
-        <label>Category:</label>
-        <select id="subcategoryCategorySelect"></select>
-        <input type="text" id="newSubcategoryName" placeholder="New Subcategory">
-        <button id="addSubcategoryBtn" class="btn">Add Subcategory</button>
-      </div>
-      <div class="form-row">
-        <label>Remove Category:</label>
-        <select id="removeCategorySelect"></select>
-        <button id="removeCategoryBtn" class="btn btn-danger">Remove</button>
-      </div>
-      <div class="form-row">
-        <label>Remove Subcategory:</label>
-        <select id="removeSubcategoryCategorySelect"></select>
-        <select id="removeSubcategorySelect"></select>
-        <button id="removeSubcategoryBtn" class="btn btn-danger">Remove</button>
-      </div>
-      <h3>Core / nice-to-have types</h3>
-      <div class="note">Core = needs, Nice-to-have = wants, Separate = its own line (e.g. student loans), Transfer = money sent to another person in the household. Changes save right away.</div>
-      <table>
-        <thead>
-          <tr><th>Category</th><th>Subcategory</th><th style="width:180px;">Type</th></tr>
-        </thead>
-        <tbody id="typeTableBody"></tbody>
-      </table>
-    </div>
-  </section>
-
-  <!-- Data Backup -->
-  <section class="section">
-    <div class="card">
-      <h2>Data Backup</h2>
-      <div class="form-row">
-        <button id="exportDataBtn" class="btn">Export JSON</button>
-        <button id="exportCsvBtn" class="btn">Export CSV</button>
-        <span class="note">Exports include all records for the selected user.</span>
-      </div>
-    </div>
-  </section>
-
-  <div id="toastContainer"></div>
-  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.5.1/dist/chart.umd.min.js"></script>
-  <script src="config.js"></script>
-  <script type="module" src="js/app.js"></script>
+  <!-- config.js is optional (gitignored). If it is missing the request 404s and app.js falls back to window.BUDGET_CONFIG || {}. -->
+  <script src="./config.js?v=2.1.0"></script>
+  <script src="./vendor/chart.umd.min.js?v=2.1.0"></script>
+  <script type="module" src="./js/app.js?v=2.1.0"></script>
 </body>
 </html>

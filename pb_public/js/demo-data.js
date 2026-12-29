@@ -1,6 +1,6 @@
 // Fake household for demo mode (open the app with ?demo). Deterministic: the same
 // seed gives the same data, always dated relative to `now` so the demo never goes stale.
-import { addMonths, dateKey, parseMonth } from "./lib.js";
+import { addMonths, dateKey, parseMonth } from "./lib.js?v=2.1.0";
 
 export const DEMO_USERS = [
   { id: "alex", label: "Alex", color: "#36a2eb" },
