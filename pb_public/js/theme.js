@@ -1,4 +1,4 @@
-// 30-Shader Foundry Theme Engine for Budget Tracker.
+// 30-Shader Foundry Theme Engine for Hearth.
 // Consumes vendor/themes.json, defaults to "warmind", persists to localStorage.foundry_theme,
 // and honors ?theme=<key>. Strictly decouples semantic status colors (--ok/--warn/--bad)
 // so WCAG AA contrast holds on both dark shaders and light shaders (e.g. Chatterwhite).

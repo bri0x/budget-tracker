@@ -688,6 +688,28 @@ export function coreSplit(transactions, income, types, month, users) {
 }
 
 /**
+ * Records for household-wide totals (the "all people" view). Money one person sends another
+ * (a Transfer-type subcategory) would count twice there: as the sender's spending and as the
+ * receiver's income. This leaves those transactions out and takes the same amount off that
+ * month's income, the same assumption coreSplit makes. Only from `fromMonth` on (the first
+ * month everyone has records): before that, the receiver usually didn't log the income.
+ * Offsets are marked `transferOffset: true` so they can be left out of counts.
+ */
+export function withoutTransfers(transactions, income, types, fromMonth) {
+  const kept = [];
+  const offsets = [];
+  for (const t of transactions) {
+    const month = (t.date || "").slice(0, 7);
+    if (fromMonth && month >= fromMonth && spendType(types, t.category, t.subcategory) === "transfer") {
+      offsets.push({ date: t.date, amount: -t.amount, transferOffset: true });
+    } else {
+      kept.push(t);
+    }
+  }
+  return { transactions: kept, income: offsets.length ? [...income, ...offsets] : income };
+}
+
+/**
  * The first month ("YYYY-MM") in which every one of `users` has a transaction, or null
  * if someone has none at all. Months before it would compare a person against an empty
  * record (and transfers would push their core below zero), so the report starts here.

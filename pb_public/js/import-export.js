@@ -1,4 +1,4 @@
-// Budget Tracker — Import / Export System (Design Brief §7)
+// Hearth — Import / Export System (Design Brief §7)
 // Pure logic (no DOM). Tested in test/import-export.test.js.
 
 import {
@@ -244,7 +244,7 @@ export function detectImportFormat(filename = "", text = "") {
             return {
               kind: "unsupported_version",
               version: parsed.schema_version,
-              error: `Unsupported backup schema_version ${parsed.schema_version}. This version of Budget Tracker supports up to schema_version ${SCHEMA_VERSION}.`
+              error: `Unsupported backup schema_version ${parsed.schema_version}. This version of Hearth supports up to schema_version ${SCHEMA_VERSION}.`
             };
           }
           if (parsed.collections && typeof parsed.collections === "object") {

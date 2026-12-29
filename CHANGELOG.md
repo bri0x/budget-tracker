@@ -4,7 +4,7 @@ Notable changes to this project. The format is based on [Keep a Changelog](https
 
 ## [2.1.0] - 2026-12-28
 
-A redesign by Zak Cook (originally PR #3), brought up to date with 1.2's core vs nice-to-have report.
+A redesign by Zak Cook (originally #3), brought up to date with 1.2's core vs nice-to-have report.
 
 ### Added
 - **New layout:** 6 tabs (Overview, Ledger, Income, Budgets, Reports, Settings) in place of one long page, a mobile bottom bar, and 30 color themes (`WARMIND` by default).
@@ -15,7 +15,11 @@ A redesign by Zak Cook (originally PR #3), brought up to date with 1.2's core vs
 - The **Core vs Nice-to-have** report and the type picker now live in the Reports and Settings tabs.
 - New migration adding `created` and `updated` timestamps to every collection (needed for edit-conflict checks). Restart PocketBase after updating.
 
+### Fixed
+- In the all-people view, money one person sends another (a Transfer-type subcategory) was counted twice: as the sender's spending and as the receiver's income. Household totals, budgets, the cashflow chart and the savings tracker now leave it out of both. Left over is unchanged. Each person's own view still shows it, and it's still listed in the Ledger.
+
 ### Changed
+- The app is now called **Hearth**. Download names start with `hearth-`.
 - Money math uses whole cents, so totals don't drift. Amounts are still stored in dollars.
 - On startup the app loads the last 12 months; older history loads when you go back further.
 - Chart.js 4.5.1 and the fonts are bundled, so the app makes no outside requests. Font licenses are in `pb_public/vendor/fonts/`.

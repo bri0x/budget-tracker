@@ -1,4 +1,4 @@
-// Budget Tracker — Main SPA Controller (Zero-build ES Module)
+// Hearth — Main SPA Controller (Zero-build ES Module)
 // Compatible with PocketBase 0.39.4 v1.1.0 schema (6 collections, zero backend changes).
 
 import { createPocketBaseApi, createMemoryApi, ApiError } from "./api.js?v=2.1.0";
@@ -14,7 +14,7 @@ import {
   isBillsAccount, nextPersonColor, newPersonKey, peopleToSeed, safePersonColor,
   personRemovalPlan, describePersonRemoval,
   categoryRemovalPlan, describeCategoryRemoval,
-  SPEND_TYPES, SPEND_TYPE_LABELS, spendType, coreSplit, firstSharedMonth
+  SPEND_TYPES, SPEND_TYPE_LABELS, spendType, coreSplit, firstSharedMonth, withoutTransfers
 } from "./lib.js?v=2.1.0";
 import {
   APP_VERSION, ALL_COLLECTIONS,
@@ -148,6 +148,17 @@ function activeUsers() {
 function scopedRecords(records) {
   if (state.scope === "all") return records;
   return records.filter(r => r.user === state.scope);
+}
+
+// Records for totals. In the all-people view, money moved between people is left out of
+// both spending and income so it isn't counted twice (see withoutTransfers in lib.js).
+function totalsRecords() {
+  const txs = scopedRecords(state.transactions);
+  const incs = scopedRecords(state.income);
+  if (state.scope !== "all" || state.people.length < 2) return { txs, incs };
+  const from = firstSharedMonth(state.transactions, state.people.map(p => p.key));
+  const v = withoutTransfers(txs, incs, coreTypes(), from);
+  return { txs: v.transactions, incs: v.income };
 }
 
 function defaultPersonKey() {
@@ -427,8 +438,7 @@ function renderSegmentedMeter(pct, isOver) {
 // ===== TAB 1: OVERVIEW =====
 function renderOverview(container) {
   const users = activeUsers();
-  const txs = scopedRecords(state.transactions);
-  const incs = scopedRecords(state.income);
+  const { txs, incs } = totalsRecords();
   const monthTxs = txs.filter(t => t.date && t.date.startsWith(state.month));
 
   const monthlyIncome = monthTotal(incs, state.month);
@@ -509,7 +519,7 @@ function renderOverview(container) {
         <div class="plate-in">
           <div class="kpi-label">Monthly Income</div>
           <div class="kpi-val ok">$${fmt(monthlyIncome)}</div>
-          <div class="kpi-sub">${incs.filter(i => i.date && i.date.startsWith(state.month)).length} deposits in ${esc(state.month)}</div>
+          <div class="kpi-sub">${incs.filter(i => !i.transferOffset && i.date && i.date.startsWith(state.month)).length} deposits in ${esc(state.month)}</div>
         </div>
       </div>
 
@@ -785,7 +795,7 @@ function renderIncome(container) {
 // ===== TAB 4: BUDGETS =====
 function renderBudgets(container) {
   const users = activeUsers();
-  const txs = scopedRecords(state.transactions);
+  const { txs } = totalsRecords();
 
   const rows = sortCategoriesAttentionFirst(
     state.category_data.map(cat => {
@@ -857,8 +867,7 @@ function renderBudgets(container) {
 // ===== TAB 5: REPORTS =====
 function renderReports(container) {
   const users = activeUsers();
-  const txs = scopedRecords(state.transactions);
-  const incs = scopedRecords(state.income);
+  const { txs, incs } = totalsRecords();
   const savings = savingsRows(incs, txs, parseMonth(state.month));
   const selectedCat = state.reportCategory || state.category_data[0]?.name || "";
   const topSubs = selectedCat ? topSubcategories(txs, state.month, selectedCat, 8) : [];
@@ -1994,7 +2003,7 @@ function recomputeImportPlan() {
   }
 }
 
-async function downloadFullBackupV1(prefix = "budget-budget-backup") {
+async function downloadFullBackupV1(prefix = "hearth-backup") {
   const hist = await ensureFullHistory();
   if (!hist.ok || state.fullHistoryLoaded !== true) {
     // Never hand out a backup that only covers the 12-month boot window.
@@ -2198,7 +2207,7 @@ function bindEvents() {
       return;
     }
     if (e.target.closest("#exportJsonV1Btn")) {
-      const backup = await downloadFullBackupV1("budget-budget-backup");
+      const backup = await downloadFullBackupV1("hearth-backup");
       if (!backup.ok) showToast("Backup not downloaded: full history could not be loaded. Retry sync and try again.", "bad");
       else showToast("Full Household Backup (.json) downloaded", "ok");
       return;
@@ -2206,21 +2215,21 @@ function bindEvents() {
     if (e.target.closest("#exportTxCsvBtn")) {
       if (state.exportDateScope !== "current_month") await ensureFullHistory();
       const rows = filterByDateScope(scopedRecords(state.transactions), state.exportDateScope, state.month);
-      triggerDownload(`budget-transactions-${state.exportDateScope}-${state.month}.csv`, exportTransactionsCSV(rows), "text/csv;charset=utf-8");
+      triggerDownload(`hearth-transactions-${state.exportDateScope}-${state.month}.csv`, exportTransactionsCSV(rows), "text/csv;charset=utf-8");
       showToast(`Exported ${rows.length} transactions to CSV`, "ok");
       return;
     }
     if (e.target.closest("#exportIncCsvBtn")) {
       if (state.exportDateScope !== "current_month") await ensureFullHistory();
       const rows = filterByDateScope(scopedRecords(state.income), state.exportDateScope, state.month);
-      triggerDownload(`budget-income-${state.exportDateScope}-${state.month}.csv`, exportIncomeCSV(rows), "text/csv;charset=utf-8");
+      triggerDownload(`hearth-income-${state.exportDateScope}-${state.month}.csv`, exportIncomeCSV(rows), "text/csv;charset=utf-8");
       showToast(`Exported ${rows.length} income rows to CSV`, "ok");
       return;
     }
     if (e.target.closest("#exportBudCsvBtn")) {
       const std = scopedRecords(state.standard_budgets);
       const mon = filterByDateScope(scopedRecords(state.monthly_budgets), state.exportDateScope, state.month);
-      triggerDownload(`budget-budgets-${state.exportDateScope}-${state.month}.csv`, exportBudgetsCSV(std, mon), "text/csv;charset=utf-8");
+      triggerDownload(`hearth-budgets-${state.exportDateScope}-${state.month}.csv`, exportBudgetsCSV(std, mon), "text/csv;charset=utf-8");
       showToast("Exported category budgets to CSV", "ok");
       return;
     }
@@ -2241,7 +2250,7 @@ function bindEvents() {
       return;
     }
     if (e.target.closest("#impSafetyBackupBtn")) {
-      const backup = await downloadFullBackupV1("budget-pre-replace-safety-backup");
+      const backup = await downloadFullBackupV1("hearth-pre-replace-safety-backup");
       if (canUnlockReplaceAfterBackup({ backupOk: backup.ok, fullHistoryLoaded: state.fullHistoryLoaded })) {
         state.importState.safetyBackupDownloaded = true;
         showToast("Pre-replace safety backup downloaded", "ok");
@@ -2309,7 +2318,7 @@ function bindEvents() {
       return;
     }
     if (e.target.closest("#impDownloadErrCsvBtn") && state.importState.result?.failed?.length) {
-      triggerDownload("budget-import-errors.csv", buildErrorReportCSV(state.importState.result.failed), "text/csv;charset=utf-8");
+      triggerDownload("hearth-import-errors.csv", buildErrorReportCSV(state.importState.result.failed), "text/csv;charset=utf-8");
       return;
     }
 

@@ -1,6 +1,6 @@
-# Import & Export Guide — Budget Tracker
+# Import & Export Guide — Hearth
 
-Budget Tracker supports full household JSON backups, scoped CSV exports, and a client-side dry-run importer with duplicate detection and destructive-action guards. All parsing and validation happen in your browser before anything is written to PocketBase.
+Hearth supports full household JSON backups, scoped CSV exports, and a client-side dry-run importer with duplicate detection and destructive-action guards. All parsing and validation happen in your browser before anything is written to PocketBase.
 
 ---
 

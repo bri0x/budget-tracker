@@ -1,4 +1,6 @@
-# Budget Tracker
+# Hearth
+
+A household budget tracker.
 
 A self-hosted household budget tracker built as a zero-build static web app on top of [PocketBase](https://pocketbase.io) `0.39.4`. Designed with the Foundry **Warmind HUD** visual geometry and **30 Foundry shaders** (defaulting to `WARMIND`), running **100% offline/air-gapped** with self-hosted Chart.js and WOFF2 fonts — zero external CDN requests.
 

@@ -1,6 +1,6 @@
 import { test, describe } from "node:test";
 import assert from "node:assert/strict";
-import { spendType, coreSplit, SPEND_TYPES, firstSharedMonth } from "../pb_public/js/lib.js";
+import { spendType, coreSplit, SPEND_TYPES, firstSharedMonth, withoutTransfers, monthTotal } from "../pb_public/js/lib.js";
 
 const TYPES = {
   Housing: { Mortgage: "core", "Mortgage Share": "transfer" },
@@ -117,5 +117,39 @@ describe("firstSharedMonth", () => {
   test("is null when someone has no records", () => {
     assert.equal(firstSharedMonth(rows, ["alex", "zed"]), null);
     assert.equal(firstSharedMonth([], ["alex"]), null);
+  });
+});
+
+describe("withoutTransfers (household totals)", () => {
+  const tx = [
+    { user: "sam", date: "2026-05-03", category: "Housing", subcategory: "Mortgage Share", amount: 1000 },
+    { user: "sam", date: "2026-06-03", category: "Housing", subcategory: "Mortgage Share", amount: 1000 },
+    { user: "alex", date: "2026-06-02", category: "Housing", subcategory: "Mortgage", amount: 1600 },
+    { user: "sam", date: "2026-06-09", category: "Food", subcategory: "Dining Out", amount: 40 }
+  ];
+  const inc = [
+    { user: "alex", date: "2026-06-01", source: "Salary", amount: 5000 },
+    { user: "alex", date: "2026-06-03", source: "Sam", amount: 1000 },
+    { user: "sam", date: "2026-06-01", source: "Salary", amount: 5200 }
+  ];
+  const v = withoutTransfers(tx, inc, TYPES, "2026-06");
+
+  test("drops the transfer from spending and income, leaving the net unchanged", () => {
+    assert.equal(monthTotal(v.transactions, "2026-06"), 1640);
+    assert.equal(monthTotal(v.income, "2026-06"), 10200);
+    const before = monthTotal(inc, "2026-06") - monthTotal(tx, "2026-06");
+    assert.equal(monthTotal(v.income, "2026-06") - monthTotal(v.transactions, "2026-06"), before);
+  });
+
+  test("leaves months before fromMonth alone", () => {
+    assert.equal(monthTotal(v.transactions, "2026-05"), 1000);
+    assert.equal(monthTotal(v.income, "2026-05"), 0);
+  });
+
+  test("marks offsets and does nothing without a start month", () => {
+    assert.ok(v.income.filter(i => i.transferOffset).every(i => i.amount < 0));
+    const none = withoutTransfers(tx, inc, TYPES, null);
+    assert.equal(none.transactions.length, tx.length);
+    assert.equal(none.income, inc);
   });
 });
