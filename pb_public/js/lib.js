@@ -278,3 +278,83 @@ export function transactionsToCSV(transactions) {
   ].map(toCSVField).join(","));
   return [headers.join(","), ...rows].join("\n");
 }
+
+// ===== Core vs nice-to-have =====
+// Every subcategory has a spending type, stored per category on category_data.types
+// as { subcategory: type }. Anything not set yet counts as "nice".
+//   core      needs (mortgage, groceries, utilities, childcare...)
+//   nice      nice-to-haves
+//   separate  shown on its own line, in neither (student loans, career costs)
+//   transfer  money sent to another person in the household. It counts as the
+//             sender's core cost and is taken off the receivers' core, split evenly
+//             between them (exact with two people). The receiver is assumed to log
+//             it as income, so it's taken off their income too.
+export const SPEND_TYPES = ["core", "nice", "separate", "transfer"];
+export const SPEND_TYPE_LABELS = { core: "Core", nice: "Nice-to-have", separate: "Separate", transfer: "Transfer" };
+
+/** The spending type of a subcategory: "core", "nice", "separate" or "transfer". */
+export function spendType(types, category, subcategory) {
+  const t = types?.[category]?.[subcategory];
+  return SPEND_TYPES.includes(t) ? t : "nice";
+}
+
+const share = (part, whole) => (whole > 0 ? part / whole : null);
+
+/**
+ * One month's core vs nice-to-have split for `users` (person keys), using every
+ * person's records. Returns per-person and household figures; percentages are
+ * 0..1, or null when there's nothing to divide by.
+ */
+export function coreSplit(transactions, income, types, month, users) {
+  const per = {};
+  for (const u of users) per[u] = { core: 0, nice: 0, separate: 0, transferOut: 0, transferIn: 0, income: 0 };
+  const key = { core: "core", nice: "nice", separate: "separate", transfer: "transferOut" };
+  for (const t of transactions) {
+    if (!per[t.user] || !t.date || !t.date.startsWith(month)) continue;
+    per[t.user][key[spendType(types, t.category, t.subcategory)]] += t.amount;
+  }
+  for (const i of income) {
+    if (per[i.user] && i.date && i.date.startsWith(month)) per[i.user].income += i.amount;
+  }
+  if (users.length > 1) {
+    for (const u of users) {
+      const each = per[u].transferOut / (users.length - 1);
+      for (const v of users) if (v !== u) per[v].transferIn += each;
+    }
+  }
+  const household = { core: 0, nice: 0, separate: 0, spend: 0, income: 0 };
+  for (const u of users) {
+    const p = per[u];
+    p.netCore = p.core + p.transferOut - p.transferIn;
+    p.spend = p.netCore + p.nice + p.separate;
+    p.ownIncome = p.income - p.transferIn;
+    p.corePct = share(p.netCore, p.spend);
+    household.core += p.core;
+    household.nice += p.nice;
+    household.separate += p.separate;
+    household.income += p.ownIncome;
+  }
+  household.spend = household.core + household.nice + household.separate;
+  household.corePct = share(household.core, household.spend);
+  const coreTotal = users.reduce((s, u) => s + per[u].netCore, 0);
+  for (const u of users) {
+    per[u].coreShare = share(per[u].netCore, coreTotal);
+    per[u].incomeShare = share(per[u].ownIncome, household.income);
+  }
+  return { month, users: per, household };
+}
+
+/**
+ * The first month ("YYYY-MM") in which every one of `users` has a transaction, or null
+ * if someone has none at all. Months before it would compare a person against an empty
+ * record (and transfers would push their core below zero), so the report starts here.
+ */
+export function firstSharedMonth(transactions, users) {
+  let start = null;
+  for (const u of users) {
+    const first = transactions.filter(t => t.user === u && t.date).map(t => t.date.slice(0, 7)).sort()[0];
+    if (!first) return null;
+    if (!start || first > start) start = first;
+  }
+  return start;
+}

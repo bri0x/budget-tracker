@@ -18,6 +18,15 @@ export const DEMO_CATEGORIES = {
   "Other":         ["Gifts", "Clothing", "Miscellaneous"]
 };
 
+// Core vs nice-to-have types for the demo (unset subcategories count as nice-to-have).
+export const DEMO_TYPES = {
+  "Housing":   { "Rent/Mortgage": "core", "Maintenance": "core", "Supplies": "core" },
+  "Bills":     { "Electricity": "core", "Water": "core", "Internet": "core", "Phone": "core", "Insurance": "core" },
+  "Food":      { "Groceries": "core" },
+  "Transport": { "Gas": "core", "Public Transit": "core", "Car Maintenance": "core" },
+  "Health":    { "Doctor": "core", "Pharmacy": "core" }
+};
+
 // Small seeded PRNG (mulberry32) so the demo is reproducible.
 function rng(seed) {
   let a = seed >>> 0;
@@ -103,7 +112,7 @@ export function generateDemoData(now = new Date(), { months = 7, seed = 42 } = {
 
   const standard_budgets = Object.entries(STANDARD_BUDGETS).flatMap(([user, cats]) =>
     Object.entries(cats).map(([category, amount]) => ({ user, category, amount })));
-  const category_data = Object.entries(DEMO_CATEGORIES).map(([name, subcategories]) => ({ name, subcategories: [...subcategories] }));
+  const category_data = Object.entries(DEMO_CATEGORIES).map(([name, subcategories]) => ({ name, subcategories: [...subcategories], types: { ...(DEMO_TYPES[name] || {}) } }));
 
   const people = DEMO_USERS.map(u => ({ key: u.id, label: u.label, color: u.color }));
 

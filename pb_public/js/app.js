@@ -2,7 +2,8 @@ import {
   fmt, monthKey, dateKey, addMonths, parseMonth, monthSeq, monthTotal, usersIn, effectiveBudget, budgetStatus,
   savingsRows, topSubcategories, txMatchesFilter, categoryColor, recurringToCopy,
   categoryRemovalPlan, describeCategoryRemoval, transactionsToCSV,
-  newPersonKey, nextPersonColor, peopleToSeed, personRemovalPlan, describePersonRemoval
+  newPersonKey, nextPersonColor, peopleToSeed, personRemovalPlan, describePersonRemoval,
+  SPEND_TYPES, SPEND_TYPE_LABELS, spendType, coreSplit, firstSharedMonth
 } from "./lib.js";
 import { createPocketBaseApi, createMemoryApi } from "./api.js";
 import { generateDemoData } from "./demo-data.js";
@@ -33,6 +34,10 @@ if (DEMO) document.getElementById("demoBanner").hidden = false;
 let USERS = []; // { id (the person's key), label, color, _pbId }
 let categoryData = {};
 let categoryMeta = {}; // category name -> PocketBase record id
+let categoryTypes = {}; // category name -> { subcategory: "core" | "nice" | "separate" | "transfer" }
+// Everyone's records, whichever user is selected: the core vs nice-to-have report compares people.
+let allTransactions = [];
+let allIncome = [];
 let transactions = [];
 let incomeTransactions = [];
 let standardBudgets = [];
@@ -77,11 +82,17 @@ async function loadData() {
     monthlyBudgets = mbRaw.filter(byUser).map(r => ({
       _pbId: r.id, user: r.user, month: r.month, category: r.category, amount: r.amount
     }));
+    allTransactions = txRaw.map(r => ({
+      user: r.user, date: r.date, category: r.category, subcategory: r.subcategory, amount: r.amount
+    }));
+    allIncome = incRaw.map(r => ({ user: r.user, date: r.date, amount: r.amount }));
     categoryData = {};
     categoryMeta = {};
+    categoryTypes = {};
     catRaw.forEach(r => {
       categoryData[r.name] = Array.isArray(r.subcategories) ? r.subcategories : [];
       categoryMeta[r.name] = r.id;
+      categoryTypes[r.name] = (r.types && typeof r.types === "object" && !Array.isArray(r.types)) ? { ...r.types } : {};
     });
   } catch(e) {
     showToast("Could not connect to PocketBase. Is it running?");
@@ -159,6 +170,40 @@ function populateCategories() {
   });
 
   updateRemoveSubcategoryOptions();
+  renderTypeTable();
+}
+
+// One row per subcategory with its core / nice-to-have type. Saves on change.
+function renderTypeTable() {
+  const body = document.getElementById("typeTableBody");
+  body.innerHTML = "";
+  Object.entries(categoryData).forEach(([cat, subs]) => {
+    subs.forEach((sub, i) => {
+      const tr = document.createElement("tr");
+      const tdCat = document.createElement("td"); tdCat.textContent = i === 0 ? cat : "";
+      const tdSub = document.createElement("td"); tdSub.textContent = sub;
+      const tdType = document.createElement("td");
+      const sel = document.createElement("select");
+      SPEND_TYPES.forEach(t => sel.add(new Option(SPEND_TYPE_LABELS[t], t)));
+      sel.value = spendType(categoryTypes, cat, sub);
+      sel.setAttribute("aria-label", `Type for ${cat} / ${sub}`);
+      sel.addEventListener("change", async () => {
+        const prev = { ...(categoryTypes[cat] || {}) };
+        categoryTypes[cat] = { ...prev, [sub]: sel.value };
+        try {
+          await pbUpdate("category_data", categoryMeta[cat], { types: categoryTypes[cat] });
+          updateCoreReport();
+        } catch(e) {
+          categoryTypes[cat] = prev;
+          sel.value = spendType(categoryTypes, cat, sub);
+          showToast("Failed to save type.");
+        }
+      });
+      tdType.appendChild(sel);
+      tr.append(tdCat, tdSub, tdType);
+      body.appendChild(tr);
+    });
+  });
 }
 
 function updateRemoveSubcategoryOptions() {
@@ -654,6 +699,79 @@ function updateReports() {
   });
 }
 
+// ===== Core vs Nice-to-have =====
+const coreRange = document.getElementById("coreRange");
+let coreNiceChart, corePctChart, coreShareChart;
+const pctText = v => (v === null || v === undefined) ? "—" : `${Math.round(v * 100)}%`;
+const toPct = v => (v === null || v === undefined) ? null : Math.round(v * 1000) / 10;
+// A see-through version of a person's color for the nice-to-have bars.
+const fade = c => /^#[0-9a-f]{6}$/i.test(c || "") ? `${c}66` : "rgba(150,150,150,0.4)";
+const pctAxis = { min: 0, max: 100, ticks: { callback: v => `${v}%` } };
+
+function updateCoreReport() {
+  const end = currentMonth();
+  const people = USERS.map(u => ({ ...u, color: u.color || "#36a2eb" }));
+  const keys = people.map(u => u.id);
+  // Skip months before everyone has records: they'd compare someone against nothing.
+  const start = firstSharedMonth(allTransactions, keys);
+  let months = monthSeq(parseInt(coreRange.value, 10), parseMonth(end)).filter(m => !start || m >= start);
+  if (!months.length) months = [end];
+  const splits = months.map(m => coreSplit(allTransactions, allIncome, categoryTypes, m, keys));
+  [coreNiceChart, corePctChart, coreShareChart].forEach(c => { if (c) c.destroy(); });
+
+  coreNiceChart = new Chart(document.getElementById("coreNiceChart").getContext("2d"), {
+    type: "bar",
+    data: {
+      labels: months,
+      datasets: people.flatMap(u => [
+        { label: `${u.label}: core`, data: splits.map(s => s.users[u.id].netCore), backgroundColor: u.color, stack: u.id },
+        { label: `${u.label}: nice-to-have`, data: splits.map(s => s.users[u.id].nice), backgroundColor: fade(u.color), stack: u.id }
+      ])
+    },
+    options: { responsive: true, scales: { x: { stacked: true }, y: { stacked: true } } }
+  });
+
+  corePctChart = new Chart(document.getElementById("corePctChart").getContext("2d"), {
+    type: "line",
+    data: {
+      labels: months,
+      datasets: [
+        ...people.map(u => ({ label: u.label, data: splits.map(s => toPct(s.users[u.id].corePct)), borderColor: u.color, backgroundColor: u.color, fill: false, spanGaps: true })),
+        { label: "Household", data: splits.map(s => toPct(s.household.corePct)), borderColor: "#888", backgroundColor: "#888", borderDash: [6, 4], fill: false, spanGaps: true }
+      ]
+    },
+    options: { responsive: true, scales: { y: pctAxis } }
+  });
+
+  coreShareChart = new Chart(document.getElementById("coreShareChart").getContext("2d"), {
+    type: "line",
+    data: {
+      labels: months,
+      datasets: people.flatMap(u => [
+        { label: `${u.label}: share of core`, data: splits.map(s => toPct(s.users[u.id].coreShare)), borderColor: u.color, backgroundColor: u.color, fill: false, spanGaps: true },
+        { label: `${u.label}: share of income`, data: splits.map(s => toPct(s.users[u.id].incomeShare)), borderColor: u.color, backgroundColor: u.color, borderDash: [6, 4], fill: false, spanGaps: true }
+      ])
+    },
+    options: { responsive: true, scales: { y: pctAxis } }
+  });
+
+  const now = splits[splits.length - 1];
+  document.getElementById("coreTableTitle").textContent = `${end}`;
+  const body = document.getElementById("coreTableBody");
+  body.innerHTML = "";
+  const addRow = (label, cells) => {
+    const tr = document.createElement("tr");
+    [label, ...cells].forEach(text => { const td = document.createElement("td"); td.textContent = text; tr.appendChild(td); });
+    body.appendChild(tr);
+  };
+  people.forEach(u => {
+    const p = now.users[u.id];
+    addRow(u.label, [fmt(p.ownIncome), fmt(p.netCore), fmt(p.nice), fmt(p.separate), pctText(p.corePct), pctText(p.coreShare), pctText(p.incomeShare)]);
+  });
+  const h = now.household;
+  addRow("Household", [fmt(h.income), fmt(h.core), fmt(h.nice), fmt(h.separate), pctText(h.corePct), "100%", "100%"]);
+}
+
 // ===== Standard Budget Form =====
 document.getElementById("addStandardBudgetBtn").addEventListener("click", async () => {
   const category = standardCategorySelect.value;
@@ -732,11 +850,14 @@ document.getElementById("removeSubcategoryBtn").addEventListener("click", async 
   const sub = removeSubcategorySelect.value;
   if (confirm(`Remove subcategory "${sub}" from category "${cat}"?`)) {
     const prev = [...categoryData[cat]];
+    const prevTypes = { ...(categoryTypes[cat] || {}) };
     categoryData[cat] = categoryData[cat].filter(s => s !== sub);
+    const types = { ...prevTypes }; delete types[sub];
+    categoryTypes[cat] = types;
     try {
-      await pbUpdate("category_data", categoryMeta[cat], { subcategories: categoryData[cat] });
+      await pbUpdate("category_data", categoryMeta[cat], { subcategories: categoryData[cat], types });
       populateCategories(); renderAll();
-    } catch(e) { categoryData[cat] = prev; showToast("Failed to remove subcategory."); }
+    } catch(e) { categoryData[cat] = prev; categoryTypes[cat] = prevTypes; showToast("Failed to remove subcategory."); }
   }
 });
 
@@ -909,9 +1030,11 @@ function applyChartTheme() {
 }
 function destroyAllCharts() {
   [budgetChart, spendingPieChart, spendingLineChart, incomeVsSpendingChart,
-   categoryTotalsChart, subcategoryTrendChart, savingsChart].forEach(c => { if (c) c.destroy(); });
+   categoryTotalsChart, subcategoryTrendChart, savingsChart,
+   coreNiceChart, corePctChart, coreShareChart].forEach(c => { if (c) c.destroy(); });
   budgetChart = spendingPieChart = spendingLineChart = incomeVsSpendingChart =
-    categoryTotalsChart = subcategoryTrendChart = savingsChart = null;
+    categoryTotalsChart = subcategoryTrendChart = savingsChart =
+    coreNiceChart = corePctChart = coreShareChart = null;
 }
 
 const darkToggle = document.getElementById("darkModeToggle");
@@ -923,6 +1046,7 @@ darkToggle.addEventListener("click", () => {
   updateCharts(currentMonth());
   updateReports();
   updateSavingsTracker();
+  updateCoreReport();
 });
 (function initDarkMode() {
   const stored = localStorage.getItem(STORAGE_PREFIX + "darkMode");
@@ -974,6 +1098,7 @@ function renderAll() {
   updateCharts(month);
   updateReports();
   updateSavingsTracker();
+  updateCoreReport();
 
   const income = monthTotal(incomeTransactions, month);
   const spending = monthTotal(transactions, month);
@@ -992,6 +1117,7 @@ if (!monthSelector.value) monthSelector.value = monthKey(new Date());
 monthSelector.addEventListener("change", () => { renderAll(); });
 reportRange.addEventListener("change", updateReports);
 reportCategory.addEventListener("change", updateReports);
+coreRange.addEventListener("change", updateCoreReport);
 let txSearchDebounce;
 document.getElementById("txSearch").addEventListener("input", e => {
   txFilter = e.target.value.trim();
